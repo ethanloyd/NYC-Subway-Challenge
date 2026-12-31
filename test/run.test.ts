@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import { buildDepartures, catchable, lengthText, newStations, play, type Move, type World } from '../src/run.ts'
+
+// A tiny subway. Stations 0-1-2-3 on a line, and 4 is joined to 2 by a passage.
+// 5 is on Staten Island. 3 and 6 are two halves of one official station.
+const stations = [[0, 10], [1, 11], [2, 12], [3, 13], [2, 14], [5, 0], [6, 13]].map(([group, credit]) => ({ group, credit }))
+const trip = (...s: [number, number][]) => ({ stops: s.map(([station, t]) => ({ station, arrive: t, depart: t + 20 })) })
+const trips = [
+  trip([0, 100], [1, 200], [2, 300], [3, 400]), // 0: local
+  trip([0, 150], [3, 350]), //                     1: express
+  trip([4, 400], [6, 900]), //                     2: too soon after the local to change to
+  trip([4, 700], [6, 1200]), //                    3: catchable
+  trip([2, 310], [1, 500]), //                     4: leaves 30 seconds after the local arrives
+]
+const world: World = { trips, stations, departures: buildDepartures(trips, stations), changes: new Map([['2,4', 300], ['2,2', 0]]), walks: new Map([[1, [{ to: 4, seconds: 460, path: [0, 0, 300, 0] }]]]) }
+const start: Move = { kind: 'start', station: 0, time: 0 }
+const ride = (trip: number, from: number, to: number): Move => ({ kind: 'ride', trip, from, to })
+
+describe('play', () => {
+  it('counts every stop the train makes, including where you got on', () => {
+    const s = play(world, [start, ride(0, 0, 2)])!
+    expect([...s.visited]).toEqual([10, 11, 12])
+    expect(s).toMatchObject({ station: 2, time: 300, boarded: 120 })
+  })
+  it('does not count stations an express skips', () => {
+    expect([...play(world, [start, ride(1, 0, 1)])!.visited]).toEqual([10, 13])
+  })
+  it('counts nothing until you ride', () => expect(play(world, [start])!.visited.size).toBe(0))
+  it('counts two halves of one official station once', () => {
+    const s = play(world, [start, ride(0, 0, 2), ride(3, 0, 1)])!
+    expect([...s.visited]).toEqual([10, 11, 12, 14, 13])
+    expect(newStations(world, play(world, [start, ride(0, 0, 3)])!, 3, 0, 1)).toEqual(new Set([14]))
+  })
+  it('needs time to walk to another platform', () => {
+    expect(() => play(world, [start, ride(0, 0, 2), ride(2, 0, 1)])).toThrow('cannot catch')
+  })
+  it('uses a zero-second change where the MTA lists one', () => {
+    expect(play(world, [start, ride(0, 0, 2), ride(4, 0, 1)])!.time).toBe(500)
+  })
+  it('lets you stay on the same train', () => {
+    expect(play(world, [start, ride(0, 0, 1), ride(0, 1, 3)])!.time).toBe(400)
+  })
+  it('refuses trains from somewhere else, trains that left, riding backwards and Staten Island', () => {
+    expect(() => play(world, [start, ride(3, 0, 1)])).toThrow('cannot catch')
+    expect(() => play(world, [{ ...start, time: 500 }, ride(0, 0, 1)])).toThrow('cannot catch')
+    expect(() => play(world, [start, ride(0, 2, 1)])).toThrow('does not exist')
+    expect(() => play(world, [{ kind: 'start', station: 5, time: 0 }])).toThrow('counts')
+  })
+})
+
+it('lists only trains you can catch, earliest first', () => {
+  const at2 = play(world, [start, ride(0, 0, 2)])!
+  expect(catchable(world, at2, 9).map(d => d.trip)).toEqual([0, 4, 3])
+  expect(catchable(world, at2, 1)).toHaveLength(1)
+})
+
+it('writes lengths of time', () => {
+  expect(lengthText(59 * 60)).toBe('59m')
+  expect(lengthText(21 * 3600 + 14 * 60 + 42)).toBe('21h 14m')
+})
+
+describe('walking', () => {
+  const walk: Move = { kind: 'walk', to: 4 }
+  it('takes time, collects nothing, and gets you to the platform', () => {
+    const s = play(world, [start, ride(0, 0, 1), walk])!
+    expect(s).toMatchObject({ station: 4, time: 660 })
+    expect([...s.visited]).toEqual([10, 11])
+    // Trip 3 leaves 60 seconds later. No extra change time is needed after a walk.
+    expect(play(world, [start, ride(0, 0, 1), walk, ride(3, 0, 1)])!.time).toBe(1200)
+  })
+  it('means you have left the train you were on', () => {
+    expect(play(world, [start, ride(0, 0, 1), walk])!.lastTrip).toBeNull()
+  })
+  it('is refused when too far, or before the first train', () => {
+    expect(() => play(world, [start, ride(0, 0, 2), { kind: 'walk', to: 0 }])).toThrow('too far')
+    expect(() => play(world, [{ ...start, station: 1 }, walk])).toThrow('starts with a train')
+  })
+})

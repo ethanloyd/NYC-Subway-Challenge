@@ -1,0 +1,805 @@
+import '@fontsource/archivo/latin-400.css'
+import '@fontsource/archivo/latin-600.css'
+import '@fontsource/archivo/latin-800.css'
+import type { Stop } from './clean.ts'
+import { clockText, whereIs } from './replay.ts'
+import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World } from './run.ts'
+
+type XY = [number, number]
+interface Station { name: string; x: number; y: number; group: number; credit: number }
+interface Trip { letter: string; colour: string; stops: Stop[] }
+interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[] }
+interface Track { colours: string[]; pts: XY[]; dist: number[] }
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const canvas = $<HTMLCanvasElement>('map')
+const ctx = canvas.getContext('2d')!
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const START = 17.5 * 3600 // 5:30 PM, just before the busiest moment
+const RECORD = 21 * 3600 + 14 * 60 + 42
+const SAVE = 'subway-run'
+
+const load = async (name: string, fresh = false) => {
+  const r = await fetch(`./data/${name}.json`, fresh ? { cache: 'no-cache' } : {})
+  if (!r.ok) throw new Error(`${name}: ${r.status}`)
+  return r.json()
+}
+
+// ---- state ----
+let stations: Station[] = [], trips: Trip[] = [], endOfDay = 86400, official = 472, total = 472, date = ''
+let days: Day[] = [], routes: Record<string, [string, string]> = {}
+let world: World
+const tracks = new Map<string, Track>()
+const linePaths = new Map<string, Path2D>()
+const cityLand = new Path2D(), otherLand = new Path2D()
+const boroughs: { name: string; x: number; y: number }[] = []
+/** One place on the map: a station, or several joined by a free transfer. */
+interface Place { group: number; name: string; x: number; y: number; parts: Station[]; lines: [string, string][] }
+let places: Place[] = [] // busiest first, so big stations get their names drawn first
+let time = START, playing = !calm, speed = 60, picked: number | null = null
+// The run: the list of moves so far, where they lead, the ride under way, and the train being considered.
+let moves: Move[] = [], run: RunState | null = null
+let riding: { trip: number; from: number; to: number } | null = null
+let walking: { to: number; start: number; end: number; path: number[]; dist: number[] } | null = null
+let choice: Departure | null = null, listed = 6, choosingWalk = false
+let scale = 0.02, midX = 0, midY = 0 // pixels per metre, and the map point in the middle of the screen
+let width = 0, height = 0
+
+// ---- drawing ----
+const toScreen = (x: number, y: number): XY => [(x - midX) * scale + width / 2, (y - midY) * scale + height / 2]
+
+function pointOn(from: number, to: number, along: number): { x: number; y: number; angle: number } {
+  const t = tracks.get(from < to ? `${from},${to}` : `${to},${from}`)!
+  const total = t.dist[t.dist.length - 1]
+  const d = (from < to ? along : 1 - along) * total
+  let i = 1
+  while (i < t.dist.length - 1 && t.dist[i] < d) i++
+  const [a, b] = [t.pts[i - 1], t.pts[i]]
+  const f = (d - t.dist[i - 1]) / (t.dist[i] - t.dist[i - 1] || 1)
+  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) + (from < to ? 0 : Math.PI) // the way the train is heading
+  return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, angle }
+}
+
+/** Black or white, whichever is easier to read on this colour. */
+function inkOn(hex: string): string {
+  const n = parseInt(hex.slice(1), 16)
+  return (n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 150 ? '#16181d' : '#fff'
+}
+
+// Land, track, stations and names only change when the map moves, so each group is painted once
+// and kept as a picture. Only the trains are painted on every frame.
+const under = document.createElement('canvas'), over = document.createElement('canvas')
+let underKey = '', overKey = '', fonts = 0
+document.fonts.ready.then(() => fonts++)
+
+function draw() {
+  const css = getComputedStyle(document.documentElement)
+  const [bg, ink, soft, water, away] = ['--bg', '--ink', '--soft', '--water', '--away'].map(v => css.getPropertyValue(v))
+  const ratio = canvas.width / width
+  const seen = visitedNow()
+  const view = [midX, midY, scale, canvas.width, canvas.height, bg, fonts].join()
+  if (view !== underKey) { underKey = view; paintUnder(layer(under, ratio), bg, water, away, soft) }
+  const topView = [view, picked, seen.size].join()
+  if (topView !== overKey) { overKey = topView; paintOver(layer(over, ratio), bg, ink, seen) }
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalAlpha = 1
+  ctx.drawImage(under, 0, 0)
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  drawTrains(bg)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.drawImage(over, 0, 0)
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  if (walking) drawWalker()
+  $('clock').textContent = clockText(time)
+  $('day').textContent = run ? `${seen.size} of ${total} stations, ${lengthText(elapsed())}` : ''
+}
+
+/** Where you are on foot, somewhere along the route. */
+function walkerAt(): { x: number; y: number } {
+  const { path, dist, start, end } = walking!
+  const d = Math.max(0, Math.min(1, (time - start) / (end - start))) * dist[dist.length - 1]
+  let i = 1
+  while (i < dist.length - 1 && dist[i] < d) i++
+  const t = (d - dist[i - 1]) / (dist[i] - dist[i - 1] || 1), j = i * 2
+  return { x: path[j - 2] + (path[j] - path[j - 2]) * t, y: path[j - 1] + (path[j + 1] - path[j - 1]) * t }
+}
+
+function drawWalker() {
+  const at = walkerAt(), [x, y] = toScreen(at.x, at.y)
+  ctx.strokeStyle = '#2b7de9'
+  ctx.lineWidth = 4
+  ctx.lineCap = 'round'
+  ctx.setLineDash([1, 9])
+  ctx.beginPath()
+  const { path } = walking!
+  for (let i = 0; i < path.length; i += 2) ctx.lineTo(...toScreen(path[i], path[i + 1]))
+  ctx.stroke()
+  ctx.setLineDash([])
+  // A little person: a head and a body with a stride.
+  const swing = Math.sin(time / 12) * 5
+  for (const [colour, w] of [['#fff', 8], ['#16181d', 4]] as const) {
+    ctx.strokeStyle = ctx.fillStyle = colour
+    ctx.lineWidth = w
+    ctx.beginPath()
+    ctx.moveTo(x, y - 14)
+    ctx.lineTo(x, y - 6)
+    ctx.moveTo(x - swing, y + 4)
+    ctx.lineTo(x, y - 6)
+    ctx.lineTo(x + swing, y + 4)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(x, y - 21, w === 8 ? 6.5 : 4.5, 0, 7)
+    ctx.fill()
+  }
+}
+
+const trainSize = () => Math.max(4.5, Math.min(18, scale * 260))
+
+/** Get a hidden canvas ready to paint, the same size as the visible one. */
+function layer(c: HTMLCanvasElement, ratio: number): CanvasRenderingContext2D {
+  c.width = canvas.width // setting the size also wipes it
+  c.height = canvas.height
+  const x = c.getContext('2d')!
+  x.scale(ratio, ratio)
+  return x
+}
+
+function paintUnder(ctx: CanvasRenderingContext2D, bg: string, water: string, away: string, soft: string) {
+  ctx.fillStyle = water
+  ctx.fillRect(0, 0, width, height)
+
+  // Land, then track
+  const inMetres = (paint: () => void) => {
+    ctx.save()
+    ctx.translate(width / 2, height / 2)
+    ctx.scale(scale, scale)
+    ctx.translate(-midX, -midY)
+    ctx.lineCap = ctx.lineJoin = 'round'
+    paint()
+    ctx.restore()
+  }
+  inMetres(() => {
+    ctx.lineWidth = 40 // closes hairline gaps where two shapes meet
+    for (const [path, colour] of [[otherLand, away], [cityLand, bg]] as const) {
+      ctx.fillStyle = ctx.strokeStyle = colour
+      ctx.fill(path)
+      ctx.stroke(path)
+    }
+  })
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  if (scale < 0.05) {
+    ctx.fillStyle = soft
+    ctx.globalAlpha = 0.55
+    ctx.font = `800 ${Math.max(14, Math.min(26, scale * 1000))}px Archivo, sans-serif`
+    for (const b of boroughs) {
+      // Manhattan is too narrow and busy for its name, so it sits beside the island.
+      const narrow = b.name === 'Manhattan'
+      ctx.textAlign = narrow ? 'right' : 'center'
+      const [x, y] = toScreen(b.x - (narrow ? 3500 : 0), b.y)
+      ctx.fillText(b.name, narrow && x > 0 ? Math.max(x, ctx.measureText(b.name).width + 6) : x, y)
+    }
+    ctx.globalAlpha = 1
+  }
+  inMetres(() => {
+    ctx.lineWidth = Math.min(6, 1.5 + scale * 40) / scale
+    ctx.globalAlpha = 0.7
+    for (const [colour, path] of linePaths) { ctx.strokeStyle = colour; ctx.stroke(path) }
+  })
+}
+
+function drawTrains(bg: string) {
+  // Trains run on the right-hand side of the line, so they don't cover the stations.
+  const size = trainSize(), side = size * 0.5 + Math.min(6, scale * 100)
+  const mine = riding && trips[riding.trip]
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  let running = 0
+  for (const t of trips) {
+    const p = whereIs(t.stops, time)
+    if (!p) continue
+    running++
+    let spot: { x: number; y: number; angle: number }
+    if (p.kind === 'moving') spot = pointOn(p.from, p.to, p.along)
+    else {
+      // Waiting at a station: face the next stop, or away from the last one.
+      const i = t.stops.findIndex(s => s.depart >= time), j = Math.max(i, 1)
+      const last = i === t.stops.length - 1
+      spot = pointOn(t.stops[last ? j - 1 : i].station, t.stops[last ? j : i + 1].station, last ? 1 : 0)
+    }
+    const at = toScreen(spot.x, spot.y)
+    const x = at[0] - Math.sin(spot.angle) * side, y = at[1] + Math.cos(spot.angle) * side
+    if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue
+    ctx.save()
+    ctx.translate(x, y)
+    if (mine) {
+      if (t === mine) ctx.scale(1.6, 1.6)
+      else ctx.globalAlpha = 0.45
+    }
+    if (size < 12) ctx.rotate(spot.angle)
+    ctx.fillStyle = t.colour
+    ctx.strokeStyle = bg
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    const w = size < 12 ? size * 1.7 : size * 1.15
+    ctx.roundRect(-w / 2, -size / 2, w, size, size * 0.28)
+    ctx.fill()
+    ctx.stroke()
+    if (size >= 12) {
+      ctx.fillStyle = inkOn(t.colour)
+      ctx.font = `800 ${size * 0.72}px Archivo, sans-serif`
+      ctx.fillText(t.letter, 0, size * 0.05)
+    }
+    ctx.restore()
+  }
+
+  canvas.dataset.running = String(running)
+}
+
+function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen: Set<number>) {
+  ctx.textBaseline = 'middle'
+  // Stations: a dark ring with a white middle, or yellow once collected. Joined stations share one outline.
+  const size = trainSize(), dot = Math.max(1.6, Math.min(6.5, scale * 110)), ring = Math.min(2.5, 0.8 + scale * 25)
+  const visible = places.filter(p => { const [x, y] = toScreen(p.x, p.y); return x > -60 && y > -60 && x < width + 60 && y < height + 60 })
+  ctx.lineCap = ctx.lineJoin = 'round'
+  for (const p of visible) {
+    const spots = p.parts.map(s => toScreen(s.x, s.y)), on = p.group === picked
+    const outline = (r: number, colour: string) => {
+      ctx.strokeStyle = colour
+      ctx.lineWidth = r * 2
+      ctx.beginPath()
+      if (spots.length === 1) {
+        ctx.fillStyle = colour
+        ctx.arc(...spots[0], r, 0, 7)
+        ctx.fill()
+        return
+      }
+      spots.forEach((s, i) => (i ? ctx.lineTo(...s) : ctx.moveTo(...s)))
+      ctx.stroke()
+    }
+    if (on) outline(dot + ring + 5, '#2b7de9')
+    outline(dot + ring, '#16181d')
+    outline(dot, '#fff')
+    p.parts.forEach((s, i) => {
+      if (!seen.has(s.credit)) return
+      ctx.fillStyle = '#ffd400'
+      ctx.beginPath()
+      ctx.arc(...spots[i], dot, 0, 7)
+      ctx.fill()
+    })
+  }
+
+  // Names. Big stations go first and appear earlier, and a name is skipped if it has no room.
+  const dots = visible.flatMap(p => p.parts.map(s => [...toScreen(s.x, s.y), p.group] as const))
+  const used: [number, number, number, number][] = []
+  const text = scale > 0.12 ? 14 : 13
+  ctx.textAlign = 'left'
+  ctx.lineWidth = 4
+  for (const p of [...visible].sort((a, b) => +(b.group === picked) - +(a.group === picked))) {
+    const on = p.group === picked
+    if (!on && scale < (p.lines.length >= 6 ? 0.025 : p.lines.length >= 3 ? 0.04 : 0.055)) continue
+    ctx.font = `${on || p.lines.length >= 6 ? 800 : 600} ${text}px Archivo, sans-serif`
+    const badges = scale > 0.085 ? p.lines : [], tag = 17
+    const w = Math.max(ctx.measureText(p.name).width, badges.length * tag), h = text + 4 + (badges.length ? tag : 0)
+    const spots = p.parts.map(s => toScreen(s.x, s.y)), gap = dot + ring + 5 + (scale > 0.06 ? size * 0.9 : 0)
+    const xs = spots.map(s => s[0]), ys = spots.map(s => s[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2
+    const tries: [number, number][] = [
+      [Math.max(...xs) + gap, cy - h / 2], [Math.min(...xs) - gap - w, cy - h / 2],
+      [cx - w / 2, Math.min(...ys) - gap - h], [cx - w / 2, Math.max(...ys) + gap],
+    ]
+    const spot = tries.find(([x, y]) => !used.some(([a, b, c, d]) => x < a + c + 6 && a < x + w + 6 && y < b + d && b < y + h) &&
+      !dots.some(([a, b, g]) => g !== p.group && a > x - dot - 3 && a < x + w + dot + 3 && b > y - dot - 1 && b < y + h + dot + 1)) ?? (on ? tries[0] : null)
+    if (!spot) continue
+    const [x, y] = spot
+    used.push([x, y, w, h])
+    ctx.strokeStyle = bg
+    ctx.fillStyle = ink
+    ctx.strokeText(p.name, x, y + text / 2 + 2)
+    ctx.fillText(p.name, x, y + text / 2 + 2)
+    badges.forEach(([letter, colour], i) => {
+      ctx.fillStyle = colour
+      ctx.beginPath()
+      ctx.roundRect(x + i * tag, y + text + 4, 15, 15, 4)
+      ctx.fill()
+      ctx.fillStyle = inkOn(colour)
+      ctx.font = '800 11px Archivo, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(letter, x + i * tag + 7.5, y + text + 12)
+      ctx.textAlign = 'left'
+    })
+  }
+}
+
+// ---- the run ----
+/** Seconds on the challenge clock. It starts when your first train leaves. */
+function elapsed(): number {
+  const from = run?.boarded ?? (riding && trips[riding.trip].stops[riding.from].depart)
+  return from === null ? 0 : Math.max(0, time - from)
+}
+
+/** Stations collected so far, including the ones passed on the ride under way. */
+function visitedNow(): Set<number> {
+  if (!run) return new Set()
+  if (!riding) return run.visited
+  const stops = trips[riding.trip].stops
+  let at = riding.from - 1
+  while (at < riding.to && stops[at + 1].arrive <= time) at++
+  if (time < stops[riding.from].depart) return run.visited // still on the platform
+  return new Set([...run.visited, ...newStations(world, run, riding.trip, riding.from, at)])
+}
+
+function save() {
+  try {
+    if (moves.length) localStorage.setItem(SAVE, JSON.stringify({ date, moves }))
+    else localStorage.removeItem(SAVE)
+  } catch { /* private browsing: the run just won't be remembered */ }
+}
+
+/** Go to wherever the list of moves leads. */
+function settle() {
+  run = play(world, moves)
+  riding = walking = choice = null
+  choosingWalk = false
+  listed = 6
+  if (run) {
+    time = run.time
+    picked = stations[run.station].group
+  }
+  document.body.classList.toggle('running', run !== null)
+  save()
+  setPlaying(false)
+  if (run) keepInView(stations[run.station])
+}
+
+function startRun(group: number) {
+  $('say').textContent = ''
+  const station = stations.findIndex(s => s.group === group && s.credit)
+  moves = [{ kind: 'start', station, time: Math.floor(time) }]
+  setSpeed(300)
+  scale = Math.max(scale, 0.045)
+  settle()
+}
+
+function board(to: number) {
+  riding = { trip: choice!.trip, from: choice!.stop, to }
+  choice = null
+  moves.push({ kind: 'ride', ...riding })
+  save() // the ride is certain now, so a reload lands you at its end
+  setPlaying(true)
+}
+
+function walkTo({ to, seconds, path }: Walk) {
+  const dist = [0]
+  for (let i = 2; i < path.length; i += 2) dist.push(dist[dist.length - 1] + Math.hypot(path[i] - path[i - 2], path[i + 1] - path[i - 1]))
+  walking = { to, start: time, end: time + seconds, path, dist }
+  choosingWalk = false
+  moves.push({ kind: 'walk', to })
+  save()
+  setPlaying(true)
+}
+
+function undo() {
+  moves.pop()
+  if (!moves.length) picked = null
+  settle()
+}
+
+function setSpeed(n: number) {
+  speed = n
+  $<HTMLSelectElement>('speed').value = String(n)
+}
+
+// ---- the panel ----
+const make = (tag: string, text = '', cls = '') => {
+  const e = document.createElement(tag)
+  e.textContent = text
+  e.className = cls
+  return e
+}
+const badge = (t: Trip) => {
+  const b = make('b', t.letter)
+  b.style.background = t.colour
+  b.style.color = inkOn(t.colour)
+  return b
+}
+/** One line of the list. With an action it is a button, without one it is just text. */
+function row(parts: HTMLElement[], action?: () => void) {
+  const li = make('li'), line = make(action ? 'button' : 'div', '', 'row')
+  line.append(...parts)
+  if (action) line.onclick = action
+  li.append(line)
+  return li
+}
+const label = (main: string, extra = '') => {
+  const s = make('span', main)
+  if (extra) s.append(make('small', extra))
+  return s
+}
+const groupName = (g: number) => [...new Set(stations.filter(s => s.group === g).map(s => s.name))].join(' / ')
+const changeText = (seconds: number) => (seconds ? `${lengthText(seconds)} to change` : run?.walked ? 'no change needed' : 'cross-platform change')
+const lastStop = (t: Trip) => stations[t.stops[t.stops.length - 1].station].name
+
+function showBoard() {
+  const panel = $('board')
+  panel.hidden = picked === null && !riding && !walking
+  if (panel.hidden) return
+  let title = '', note = '', rows: HTMLElement[] = [], buttons: [string, () => void][] = []
+  const here = run && stations[run.station].group
+
+  if (riding && run) {
+    const t = trips[riding.trip], exit = t.stops[riding.to], first = t.stops[riding.from]
+    const next = t.stops.slice(riding.from, riding.to + 1).find(s => s.arrive > time) ?? exit
+    title = time < first.depart ? `Waiting for the ${t.letter}` : `On the ${t.letter} to ${lastStop(t)}`
+    note = time < first.depart ? `It leaves at ${clockText(first.depart)}.` : `Next stop ${stations[next.station].name}. Getting off at ${stations[exit.station].name}, ${clockText(exit.arrive)}.`
+    buttons = [['Skip ahead', () => settle()]]
+  } else if (walking) {
+    title = `Walking to ${stations[walking.to].name}`
+    note = `You reach the platform at ${clockText(walking.end)}.`
+    buttons = [['Skip ahead', () => settle()]]
+  } else if (run && picked === here && choosingWalk) {
+    const from = run.station, all = world.walks.get(from) ?? []
+    title = 'Walk to which station?'
+    note = 'Times follow real streets and include getting in and out. A walk doesn\'t collect a station.'
+    rows = all.slice(0, listed).map(w => {
+      const p = places.find(p => p.group === stations[w.to].group)!
+      const left = new Set(p.parts.filter(s => s.credit && !run!.visited.has(s.credit)).map(s => s.credit)).size
+      const mark = make('b', left ? 'New' : '', left ? 'gain' : 'none')
+      return row([mark, label(stations[w.to].name, p.lines.map(l => l[0]).join(' ')), make('time', lengthText(w.seconds))], () => walkTo(w))
+    })
+    buttons = [['Back to trains', () => { choosingWalk = false; listed = 6; showBoard() }]]
+    if (all.length > listed) buttons.push(['Farther', () => { listed += 6; showBoard() }])
+  } else if (run && picked === here && choice) {
+    const d = choice, t = trips[d.trip]
+    title = `Ride the ${t.letter}. Where will you get off?`
+    note = `Leaves at ${clockText(d.depart)}. The number is how many new stations you collect.`
+    rows = t.stops.slice(d.stop + 1).map((s, i) => {
+      const to = d.stop + 1 + i, n = newStations(world, run!, d.trip, d.stop, to).size
+      return row([make('b', `+${n}`, n ? 'gain' : 'none'), label(stations[s.station].name), make('time', clockText(s.arrive))], () => board(to))
+    })
+    buttons = [['Back to trains', () => { choice = null; showBoard() }]]
+  } else if (run && picked === here) {
+    title = groupName(here!)
+    const done = run.visited.size === total
+    const took = run.boarded === null ? 0 : run.time - run.boarded
+    const trains = done ? [] : catchable(world, run, listed + 1)
+    note = done
+      ? `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : 'The record is 21h 14m.'}`
+      : trains.length ? 'You are here and the clock is paused. Pick a train:' : 'No more trains in this recording. Undo to try another way.'
+    rows = trains.slice(0, listed).map(d => {
+      const t = trips[d.trip], n = newStations(world, run!, d.trip, d.stop, t.stops.length - 1).size
+      return row([badge(t), label(lastStop(t), `up to ${n} new${run!.boarded === null ? '' : d.trip === run!.lastTrip ? ', stay on this train' : `, ${changeText(timeToPlatform(world, run!, t.stops[d.stop].station))}`}`), make('time', clockText(d.depart))], () => { choice = d; showBoard(); panel.scrollTop = 0 })
+    })
+    if (trains.length > listed) buttons = [['Later trains', () => { listed += 6; showBoard() }]]
+    if (!done && run.boarded !== null && world.walks.get(run.station)?.length) {
+      buttons.push(['Walk', () => { choosingWalk = true; listed = 6; showBoard(); panel.scrollTop = 0 }])
+    }
+  } else {
+    title = groupName(picked!)
+    const next = (world.departures.get(picked!) ?? []).filter(d => d.depart >= time).slice(0, 6)
+    note = next.length ? (playing ? 'Next trains:' : 'Clock paused. Next trains:') : 'No more trains in this recording.'
+    rows = next.map(d => row([badge(trips[d.trip]), label(lastStop(trips[d.trip])), make('time', clockText(d.depart))]))
+    if (run) buttons = [['Back to my station', () => { picked = here; keepInView(stations[run!.station]); showBoard() }]]
+    else if (stations.some(s => s.group === picked && s.credit)) buttons = [['Start a run here', () => startRun(picked!)]]
+    else note += ' Staten Island isn\'t part of the challenge.'
+  }
+
+  // Buttons first on the free map so "Start" is easy to find; otherwise after the list.
+  const actions = $('actions')
+  $('name').textContent = title
+  $('note').textContent = note
+  $('next').replaceChildren(...rows)
+  $('lines').replaceChildren(...(riding || walking || choice || choosingWalk ? [] : places.find(p => p.group === picked)!.lines).map(([letter, colour]) => badge({ letter, colour, stops: [] })))
+  actions.replaceChildren(...buttons.map(([text, act]) => {
+    const b = make('button', text)
+    b.onclick = act
+    return b
+  }))
+  $('close').hidden = run !== null
+}
+
+function setPlaying(on: boolean) {
+  playing = on
+  $('play').textContent = on ? 'Pause' : 'Play'
+  showBoard()
+}
+
+/** Slide the map if the panel would cover this station. */
+function keepInView(s: Station, always = false) {
+  const panel = $('board'), [sx, sy] = toScreen(s.x, s.y)
+  const wide = width > 700
+  const cx = wide ? width / 2 + 100 : width / 2, cy = panel.hidden || wide ? height / 2 : Math.max(120, panel.offsetTop / 2 + 40)
+  const hidden = !panel.hidden && sy > panel.offsetTop - 30 && sx < panel.offsetLeft + panel.offsetWidth + 20
+  const outside = sx < 30 || sx > width - 30 || sy < 110 || sy > height - 30
+  if (!hidden && !outside && !always) return
+  midX = s.x - (cx - width / 2) / scale
+  midY = s.y - (cy - height / 2) / scale
+}
+
+// ---- moving the map ----
+function zoomAt(factor: number, sx = width / 2, sy = height / 2) {
+  const next = Math.max(0.006, Math.min(0.4, scale * factor))
+  midX += (sx - width / 2) * (1 / scale - 1 / next)
+  midY += (sy - height / 2) * (1 / scale - 1 / next)
+  scale = next
+}
+
+const fingers = new Map<number, XY>()
+let moved = 0
+const local = (e: PointerEvent | WheelEvent): XY => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1 }
+
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId)
+  if (!fingers.size) moved = 0
+  fingers.set(e.pointerId, local(e))
+})
+canvas.addEventListener('pointermove', e => {
+  const was = fingers.get(e.pointerId)
+  if (!was) return
+  const now = local(e), before = fingers.size === 2 ? spread() : 0
+  fingers.set(e.pointerId, now)
+  const share = 1 / fingers.size
+  midX -= ((now[0] - was[0]) * share) / scale
+  midY -= ((now[1] - was[1]) * share) / scale
+  moved += Math.hypot(now[0] - was[0], now[1] - was[1])
+  if (fingers.size === 2) {
+    const [a, b] = [...fingers.values()]
+    zoomAt(spread() / before, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+  }
+})
+canvas.addEventListener('pointerup', e => {
+  const [x, y] = local(e)
+  if (fingers.size === 1 && moved < 8) tap(x, y)
+  fingers.delete(e.pointerId)
+})
+canvas.addEventListener('pointercancel', e => fingers.delete(e.pointerId))
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), ...local(e)) }, { passive: false })
+canvas.addEventListener('keydown', e => {
+  const step = 60 / scale
+  if (e.key === '+' || e.key === '=') zoomAt(1.4)
+  else if (e.key === '-') zoomAt(1 / 1.4)
+  else if (e.key === 'ArrowLeft') midX -= step
+  else if (e.key === 'ArrowRight') midX += step
+  else if (e.key === 'ArrowUp') midY -= step
+  else if (e.key === 'ArrowDown') midY += step
+  else if (e.key === ' ' && !run) setPlaying(!playing)
+  else return
+  e.preventDefault()
+})
+
+/** Tapping a station stops the clock, which is how choices will work in the game. */
+function tap(x: number, y: number) {
+  if (riding || walking) return
+  let best = 28, hit: number | null = null
+  for (const s of stations) {
+    const [a, b] = toScreen(s.x, s.y), d = Math.hypot(a - x, b - y)
+    if (d < best) { best = d; hit = s.group }
+  }
+  if (hit === null && run) return
+  picked = hit
+  choice = null
+  choosingWalk = false
+  if (hit === null) return showBoard()
+  setPlaying(false)
+  keepInView(stations.find(s => s.group === hit)!)
+}
+
+$('in').onclick = () => zoomAt(1.6)
+$('out').onclick = () => zoomAt(1 / 1.6)
+$('play').onclick = () => { if (time >= endOfDay) time = 0; setPlaying(!playing) }
+$('close').onclick = () => { picked = null; showBoard() }
+$<HTMLSelectElement>('speed').onchange = e => { speed = +(e.target as HTMLSelectElement).value }
+$('undo').onclick = undo
+$<HTMLSelectElement>('pick').onchange = async e => {
+  const list = e.target as HTMLSelectElement
+  list.disabled = true
+  try { await openDay(days.find(d => d.date === list.value)!) }
+  catch (err) {
+    console.error(err)
+    list.value = date
+    $('say').textContent = 'That day did not load. Try again.'
+  }
+  list.disabled = false
+}
+let sure = 0
+$('end').onclick = () => {
+  // Ask twice, because a run can be hours of choices.
+  if (Date.now() - sure > 4000) {
+    sure = Date.now()
+    $('end').textContent = 'Tap to confirm'
+    setTimeout(() => { $('end').textContent = 'End run' }, 4000)
+    return
+  }
+  sure = 0
+  $('end').textContent = 'End run'
+  moves = []
+  picked = null
+  setSpeed(60)
+  settle()
+}
+$<HTMLInputElement>('time').oninput = e => { time = +(e.target as HTMLInputElement).value; showBoard() }
+
+const watchSize = new ResizeObserver(() => {
+  width = canvas.clientWidth
+  height = canvas.clientHeight
+  const ratio = Math.min(devicePixelRatio, 2)
+  canvas.width = width * ratio
+  canvas.height = height * ratio
+})
+
+// ---- start ----
+/** Turn one day's file into trips. `shift` moves the second day's times to after the first midnight. */
+const unpack = (file: [string, number[]][], shift: number): Trip[] => file.map(([route, flat]) => {
+  const stops: Stop[] = []
+  let last = shift
+  for (let i = 0; i < flat.length; i += 3) {
+    const arrive = last + flat[i + 1]
+    last = arrive + flat[i + 2]
+    stops.push({ station: flat[i], arrive, depart: last })
+  }
+  return { letter: routes[route][0], colour: routes[route][1], stops }
+})
+
+/** Load a day's trains, and the day after so a run can cross midnight. */
+async function openDay(day: Day) {
+  const [today, tomorrow] = await Promise.all([load(`trips-${day.date}`), load(`trips-${day.next}`)])
+  trips = [...unpack(today, 0), ...unpack(tomorrow, day.nextMidnight - day.midnight)]
+  world = { ...world, trips, departures: buildDepartures(trips, stations) }
+  date = day.date
+  total = official - day.closed.length
+  $<HTMLSelectElement>('pick').value = date
+  $('say').textContent = day.closed.length ? `Closed all day: ${day.closed.join(', ')}. You need the other ${total}.` : ''
+
+  // Which lines really stop at each place: at least 20 times over the two days, so an odd detour doesn't count.
+  const calls = new Map<number, Map<string, number>>()
+  for (const t of trips) for (const s of t.stops) {
+    const g = stations[s.station].group, key = `${t.letter},${t.colour}`
+    if (!calls.has(g)) calls.set(g, new Map())
+    calls.get(g)!.set(key, (calls.get(g)!.get(key) ?? 0) + 1)
+  }
+  places = [...new Set(stations.map(s => s.group))].map(group => {
+    const parts = stations.filter(s => s.group === group)
+    const lines = [...(calls.get(group) ?? [])].filter(([k, n]) => n >= 20 && !/^\dX/.test(k)).map(([k]) => k.split(',') as [string, string])
+    lines.sort((a, b) => a[0].localeCompare(b[0]))
+    const count = (n: string) => parts.filter(s => s.name === n).length
+    const name = [...new Set(parts.map(s => s.name))].sort((a, b) => count(b) - count(a))[0]
+    return { group, name, parts, lines, x: parts.reduce((n, s) => n + s.x, 0) / parts.length, y: parts.reduce((n, s) => n + s.y, 0) / parts.length }
+  }).sort((a, b) => b.lines.length - a.lines.length)
+
+  endOfDay = trips.reduce((n, t) => Math.max(n, t.stops[t.stops.length - 1].depart), 0)
+  $<HTMLInputElement>('time').max = String(endOfDay)
+  $<HTMLInputElement>('time').value = String(time = Math.min(time, endOfDay))
+  overKey = '' // the lines at each station may differ, so repaint the names
+  showBoard()
+}
+
+const dayName = (d: string) => {
+  const [y, m, n] = d.split('-').map(Number)
+  return new Date(y, m - 1, n).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
+}
+
+async function start() {
+  const [info, st, ch, tr, land, onFoot] = await Promise.all([load('info', true), ...['stations', 'changes', 'tracks', 'land', 'walks'].map(n => load(n))])
+  official = info[0].total
+  routes = info[0].routes
+  days = info[0].days
+  stations = st.map(([name, x, y, group, credit]: [string, number, number, number, number]) => ({ name, x, y, group, credit }))
+  world = {
+    trips, stations,
+    departures: new Map(),
+    walks: new Map(),
+    changes: new Map((ch as [number, number, number][]).map(([a, b, secs]) => [`${a},${b}`, secs])),
+  }
+  const addWalk = (from: number, walk: Walk) => {
+    if (!world.walks.has(from)) world.walks.set(from, [])
+    world.walks.get(from)!.push(walk)
+  }
+  for (const [a, b, seconds, both, path] of onFoot as [number, number, number, number, number[]][]) {
+    addWalk(a, { to: b, seconds, path })
+    if (!both) continue
+    const back: number[] = []
+    for (let i = path.length - 2; i >= 0; i -= 2) back.push(path[i], path[i + 1])
+    addWalk(b, { to: a, seconds, path: back })
+  }
+  for (const list of world.walks.values()) list.sort((a, b) => a.seconds - b.seconds)
+  for (const [a, b, colours, flat] of tr as [number, number, string[], number[]][]) {
+    const pts: XY[] = []
+    for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]])
+    const dist = [0]
+    for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+    tracks.set(`${a},${b}`, { colours, pts, dist })
+    for (const c of colours) {
+      if (!linePaths.has(c)) linePaths.set(c, new Path2D())
+      const path = linePaths.get(c)!
+      pts.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)))
+    }
+  }
+  const biggest = new Map<string, number>()
+  for (const [name, flat] of land as [string, number[]][]) {
+    const path = name ? cityLand : otherLand
+    let area = 0, sx = 0, sy = 0
+    for (let i = 0; i < flat.length; i += 2) {
+      if (i) path.lineTo(flat[i], flat[i + 1])
+      else path.moveTo(flat[i], flat[i + 1])
+      const j = (i + 2) % flat.length, cross = flat[i] * flat[j + 1] - flat[j] * flat[i + 1]
+      area += cross / 2
+      sx += (flat[i] + flat[j]) * cross
+      sy += (flat[i + 1] + flat[j + 1]) * cross
+    }
+    path.closePath()
+    if (name && Math.abs(area) > (biggest.get(name) ?? 0)) {
+      if (biggest.has(name)) boroughs.splice(boroughs.findIndex(b => b.name === name), 1)
+      biggest.set(name, Math.abs(area))
+      boroughs.push({ name, x: sx / (6 * area), y: sy / (6 * area) }) // the balance point of the shape
+    }
+  }
+  $('pick').replaceChildren(...[...days].reverse().map(d => {
+    const o = document.createElement('option')
+    o.value = d.date
+    o.textContent = dayName(d.date)
+    return o
+  }))
+  $('day').textContent = ''
+
+  let kept: { date: string; moves: Move[] } | null = null
+  try { kept = JSON.parse(localStorage.getItem(SAVE) ?? 'null') } catch { /* nothing usable was saved */ }
+  const keptDay = days.find(d => d.date === kept?.date)
+  await openDay(keptDay ?? days[days.length - 1])
+
+  watchSize.observe(canvas)
+  width = canvas.clientWidth
+  height = canvas.clientHeight
+  // Fit everything except Staten Island, which is far from the rest.
+  const main = stations.filter(s => s.x > -9000)
+  const xs = main.map(s => s.x), ys = main.map(s => s.y)
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  scale = Math.min((width - 40) / (right - left), (height - 40) / (bottom - top))
+  midX = (left + right) / 2
+  midY = (top + bottom) / 2
+  try {
+    if (kept && keptDay) {
+      play(world, kept.moves) // throws if the saved run no longer fits
+      moves = kept.moves
+      scale = Math.max(scale, 0.045)
+      setSpeed(300)
+      settle()
+    }
+  } catch {
+    moves = []
+    $('say').textContent = 'Your saved run no longer matches the train data, so it can\'t continue.'
+  }
+  if (kept && !keptDay) $('say').textContent = `Your run on ${dayName(kept.date)} is too old to continue. Pick a newer day.`
+  if (!run) setPlaying(playing)
+  $('pick').hidden = false
+
+  let before = performance.now(), boardAt = 0
+  const frame = (now: number) => {
+    if (playing) {
+      time = Math.min(endOfDay, time + (Math.min(now - before, 250) / 1000) * speed)
+      $<HTMLInputElement>('time').value = String(time)
+      if (time >= endOfDay) setPlaying(false)
+      if (riding) {
+        const t = trips[riding.trip], p = whereIs(t.stops, time)
+        const at = p?.kind === 'moving' ? pointOn(p.from, p.to, p.along) : stations[p ? p.at : t.stops[riding.from].station]
+        if (time >= t.stops[riding.from].depart) keepInView(at as Station, true)
+        if (time >= t.stops[riding.to].arrive) settle()
+      }
+      if (walking) {
+        keepInView(walkerAt() as Station, true)
+        if (time >= walking.end) settle()
+      }
+      if ((picked !== null || riding || walking) && now - boardAt > 500) { boardAt = now; showBoard() }
+    }
+    before = now
+    draw()
+    requestAnimationFrame(frame)
+  }
+  $<HTMLInputElement>('time').value = String(time)
+  requestAnimationFrame(frame)
+}
+
+start().catch(err => {
+  console.error(err)
+  $('clock').textContent = 'No trains'
+  $('day').textContent = 'The train data did not load. Reload the page to try again.'
+})

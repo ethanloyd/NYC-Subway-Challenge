@@ -1,0 +1,31 @@
+{
+  "name": "nyc-subway-challenge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "data": "node tools/prepare-days.ts",
+    "land": "node tools/prepare-land.ts",
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "@types/node": "^26.6.12",
+    "@types/topojson-client": "^3.1.5",
+    "polygon-clipping": "^0.15.7",
+    "topojson-client": "^3.1.0",
+    "typescript": "^7.1.2",
+    "us-atlas": "^3.0.1",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@fontsource/archivo": "^6.0.2"
+  }
+}

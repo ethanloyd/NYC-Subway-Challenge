@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NYC Subway Challenge</title>
+<meta name="claude:search" content="A subway puzzle game on a map of New York City, using the real trains from recorded days, sped up. Start at any station, pick a train, choose where to get off, and try to stop at all 472 stations faster than the Subway Challenge record. The clock pauses at each choice. Colored trains on a map of land and water with a dark control bar.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="map" tabindex="0" aria-label="Map of subway trains. Drag to move, use plus and minus to zoom."></canvas>
+<header>
+  <h1 id="clock">Loading</h1>
+  <p id="day">Getting the trains ready</p>
+  <select id="pick" aria-label="Day to play" hidden></select>
+  <p id="say" role="status"></p>
+</header>
+<div id="zoom">
+  <button id="in" aria-label="Zoom in">+</button>
+  <button id="out" aria-label="Zoom out">−</button>
+</div>
+<section id="board" hidden>
+  <button id="close" aria-label="Close station">×</button>
+  <h2 id="name"></h2>
+  <div id="lines"></div>
+  <p id="note"></p>
+  <ol id="next"></ol>
+  <div id="actions"></div>
+</section>
+<footer>
+  <button id="play">Pause</button>
+  <button id="undo">Undo</button>
+  <button id="end">End run</button>
+  <input id="time" type="range" min="0" max="86400" step="60" aria-label="Time of day">
+  <label>Speed
+    <select id="speed">
+      <option value="10">10x</option>
+      <option value="60" selected>60x</option>
+      <option value="120">120x</option>
+      <option value="300">300x</option>
+    </select>
+  </label>
+  <p>Train times from <a href="https://subwaydata.nyc">subwaydata.nyc</a>. Streets © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps. Land from NYC City Planning, GSHHG and the US Census. A replay, not live. Not affiliated with the MTA.</p>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

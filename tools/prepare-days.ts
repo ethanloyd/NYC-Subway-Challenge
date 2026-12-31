@@ -1,0 +1,221 @@
+// Downloads the latest real days of trains and shrinks them into small files the game can load.
+// Usage: npm run data                 the last 7 playable days
+//        npm run data -- 3            the last 3
+//        npm run data -- 7 2026-12-28 the 7 up to that date
+// A day is playable once the day after it is recorded too, because a 21-hour run crosses midnight.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { simplify, toXY, type P } from './geo.ts'
+import { cleanTrip, type RawStop } from '../src/clean.ts'
+
+const wanted = Number(process.argv[2] ?? 7)
+if (!(wanted >= 1 && wanted <= 30)) throw new Error('Ask for 1 to 30 days')
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400e3).toISOString().slice(0, 10)
+const yesterday = addDays(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), -1)
+const last = process.argv[3] ? addDays(process.argv[3], 1) : yesterday
+if (!/^\d{4}-\d{2}-\d{2}$/.test(last)) throw new Error('Date must look like 2026-12-28')
+
+// ---- download ----
+const cache = '.cache', mapDir = `${cache}/gtfs`
+mkdirSync(cache, { recursive: true })
+const get = (url: string, file: string) => execFileSync('curl', ['-fsSL', '--retry', '3', '-o', file, url], { stdio: ['ignore', 'ignore', 'ignore'] })
+
+/** Fetch one recorded day. Returns false if it hasn't been posted. */
+function fetchDay(d: string): boolean {
+  const dir = `${cache}/${d}`, partial = `${dir}.partial`
+  if (existsSync(dir)) return true
+  try { get(`https://subwaydata.nyc/data/subwaydatanyc_${d}_csv.tar.xz`, `${dir}.tar.xz`) } catch { return false }
+  rmSync(partial, { recursive: true, force: true })
+  mkdirSync(partial)
+  execFileSync('tar', ['-xf', `${dir}.tar.xz`, '-C', partial])
+  renameSync(partial, dir) // only a complete day gets the real name
+  return true
+}
+// One extra day for the last run's second half, and a few spare in case the newest isn't posted yet.
+const recorded: string[] = []
+for (let back = 0; recorded.length <= wanted && back < wanted + 5; back++) {
+  const d = addDays(last, -back)
+  if (fetchDay(d)) recorded.unshift(d)
+  else console.warn(`No recording for ${d}`)
+}
+// The MTA's own list of stations, which says which entries count as one of the official 472.
+if (!existsSync(`${cache}/stations.csv`)) {
+  get('https://data.ny.gov/resource/39hk-dx4f.csv?$limit=1000', `${cache}/stations.csv`)
+}
+if (!existsSync(mapDir)) {
+  get('https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip', `${cache}/gtfs.zip`)
+  mkdirSync(mapDir)
+  execFileSync('unzip', ['-q', `${cache}/gtfs.zip`, '-d', mapDir])
+}
+
+function csv(path: string): Record<string, string>[] {
+  const rows: string[][] = [[]]
+  let cell = '', quoted = false
+  const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '')
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++ }
+      else if (c === '"') quoted = false
+      else cell += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') { rows.at(-1)!.push(cell); cell = '' }
+    else if (c === '\n') { rows.at(-1)!.push(cell); cell = ''; rows.push([]) }
+    else if (c !== '\r') cell += c
+  }
+  if (cell || rows.at(-1)!.length) rows.at(-1)!.push(cell)
+  const head = rows.shift()!
+  return rows.filter(r => r.length === head.length).map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])))
+}
+const dayFile = (d: string, end: string) => csv(`${cache}/${d}/${readdirSync(`${cache}/${d}`).find(f => f.endsWith(end))}`)
+
+// ---- stations ----
+const parents = csv(`${mapDir}/stops.txt`).filter(s => s.location_type === '1')
+const index = new Map(parents.map((s, i) => [s.stop_id, i]))
+const xy = parents.map(s => toXY(+s.stop_lat, +s.stop_lon))
+
+// Stations joined by a free transfer count as one place to stand.
+const group = parents.map((_, i) => i)
+const root = (i: number): number => (group[i] === i ? i : root(group[i]))
+const changes: [number, number, number][] = [] // from, to, seconds needed to change trains
+for (const t of csv(`${mapDir}/transfers.txt`)) {
+  const a = index.get(t.from_stop_id), b = index.get(t.to_stop_id)
+  if (a === undefined || b === undefined) continue
+  group[root(a)] = root(b)
+  changes.push([a, b, +t.min_transfer_time])
+}
+
+// The official station number, or 0 for Staten Island, which isn't part of the challenge.
+const official = new Map(csv(`${cache}/stations.csv`).map(s => [s.gtfs_stop_id, s.division === 'SIR' ? 0 : +s.station_id]))
+const credit = parents.map(s => {
+  const n = official.get(s.stop_id)
+  if (n === undefined) throw new Error(`${s.stop_id} is not in the MTA station list`)
+  return n
+})
+const total = new Set(credit.filter(Boolean)).size
+
+// ---- routes ----
+const routes = csv(`${mapDir}/routes.txt`)
+const colour = new Map(routes.map(r => [r.route_id, `#${r.route_color || '7C858C'}`]))
+const letter = new Map(routes.map(r => [r.route_id, r.route_short_name]))
+
+// ---- trips ----
+/** The Unix time of midnight in New York at the start of a date. */
+const midnightOf = (d: string) => [4, 5].map(h => Date.parse(`${d}T0${h}:00:00Z`)).find(t =>
+  new Date(t).toLocaleTimeString('en-GB', { timeZone: 'America/New_York' }) === '00:00:00')! / 1000
+
+let fixed = 0
+function tripsOn(d: string): [string, number[]][] {
+  const midnight = midnightOf(d)
+  const routeOf = new Map(dayFile(d, '_trips.csv').map(t => [t.trip_uid, t.route_id]))
+  const raw = new Map<string, RawStop[]>()
+  for (const s of dayFile(d, '_stop_times.csv')) {
+    const station = index.get(s.stop_id.slice(0, -1))
+    if (station === undefined) continue // track points that aren't passenger stations
+    const time = (v: string) => (v ? +v - midnight : null)
+    if (!raw.has(s.trip_uid)) raw.set(s.trip_uid, [])
+    raw.get(s.trip_uid)!.push({ station, arrive: time(s.arrival_time), depart: time(s.departure_time) })
+  }
+  const out: [string, number[]][] = []
+  for (const [id, stops] of raw) {
+    const clean = cleanTrip(stops)
+    if (clean.length < 2) continue
+    if (stops.some((s, i) => i > 0 && (s.arrive ?? s.depart ?? 0) < (stops[i - 1].depart ?? stops[i - 1].arrive ?? 0))) fixed++
+    // [station, seconds since the last departure, seconds waiting] for each stop: small numbers make a small file.
+    let last = 0
+    const flat = clean.flatMap(s => { const f = [s.station, s.arrive - last, s.depart - s.arrive]; last = s.depart; return f })
+    out.push([routeOf.get(id)!, flat])
+  }
+  return out
+}
+const days = new Map<string, [string, number[]][]>()
+for (const d of recorded) {
+  const found = tripsOn(d)
+  // Even a quiet holiday has thousands of trains, so fewer means the recording broke.
+  if (found.length < 3000) console.warn(`Skipping ${d}: only ${found.length} trips`)
+  else days.set(d, found)
+}
+const trips = [...days.values()].flat()
+
+// Some stations close for building work, so a day may not have all 472. Check which ones trains really used.
+const playable = [...days.keys()].filter(d => days.has(addDays(d, 1))).slice(-wanted).map(d => {
+  const open = new Set<number>()
+  for (const [, f] of [...days.get(d)!, ...days.get(addDays(d, 1))!]) for (let i = 0; i < f.length; i += 3) open.add(credit[f[i]])
+  const closed = [...new Set(credit)].filter(c => c && !open.has(c)).map(c => parents[credit.indexOf(c)].stop_name)
+  return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed }
+})
+if (!playable.length) throw new Error('No playable days, so nothing was written')
+
+// ---- track between stations ----
+const shapes = new Map<string, P[]>()
+for (const p of csv(`${mapDir}/shapes.txt`)) {
+  if (!shapes.has(p.shape_id)) shapes.set(p.shape_id, [])
+  shapes.get(p.shape_id)!.push(toXY(+p.shape_pt_lat, +p.shape_pt_lon))
+}
+const NEAR = 150
+const lines = [...shapes].map(([id, pts]) => {
+  const at = new Map<number, number>() // station -> how far through the shape it is (point index + fraction)
+  xy.forEach(([x, y], s) => {
+    let best = NEAR, pos = -1
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+      const d = Math.hypot(ax + t * dx - x, ay + t * dy - y)
+      if (d < best) { best = d; pos = i + t }
+    }
+    if (pos >= 0) at.set(s, pos)
+  })
+  return { route: id.split('.')[0], pts, at }
+})
+const length = (p: P[]) => p.slice(1).reduce((n, q, i) => n + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0)
+
+const pairs = new Map<string, Map<string, number>>()
+for (const [route, f] of trips) for (let i = 3; i < f.length; i += 3) {
+  const key = [f[i - 3], f[i]].sort((a, b) => a - b).join()
+  if (!pairs.has(key)) pairs.set(key, new Map())
+  const m = pairs.get(key)!
+  m.set(route, (m.get(route) ?? 0) + 1)
+}
+const tracks: unknown[] = []
+let straight = 0
+for (const [key, used] of pairs) {
+  const [a, b] = key.split(',').map(Number)
+  let best: P[] | null = null
+  for (const own of [true, false]) {
+    if (best) break
+    for (const l of lines) {
+      if (own && !used.has(l.route)) continue
+      const pa = l.at.get(a), pb = l.at.get(b)
+      if (pa === undefined || pb === undefined || pa === pb) continue
+      const [lo, hi] = pa < pb ? [pa, pb] : [pb, pa]
+      const cut: P[] = l.pts.slice(Math.ceil(lo), Math.floor(hi) + 1)
+      if (pa > pb) cut.reverse()
+      const path: P[] = [xy[a], ...cut, xy[b]]
+      if (!best || length(path) < length(best)) best = path
+    }
+  }
+  if (!best) straight++
+  const path = best ? simplify(best, 12) : [xy[a], xy[b]]
+  // Only draw track that is in regular use, so one odd detour doesn't add a line to the map.
+  const colours = best ? [...new Set([...used].filter(([, n]) => n >= 5 * days.size).map(([r]) => colour.get(r) ?? '#7C858C'))] : []
+  tracks.push([a, b, colours, path.flat()])
+}
+
+// ---- write ----
+mkdirSync('public/data', { recursive: true })
+const save = (name: string, rows: unknown[]) =>
+  writeFileSync(`public/data/${name}.json`, `[\n${rows.map(r => JSON.stringify(r)).join(',\n')}\n]\n`)
+save('stations', parents.map((s, i) => [s.stop_name, ...xy[i], root(i), credit[i]]))
+save('changes', changes)
+save('tracks', tracks)
+// Walks were worked out ahead of time by tools/prepare-walks.py. Swap MTA station ids for our row numbers.
+const walks = JSON.parse(readFileSync('data/walks.json', 'utf8')) as [string, string, number, number, number[]][]
+save('walks', walks.flatMap(([a, b, seconds, both, path]) =>
+  index.has(a) && index.has(b) ? [[index.get(a)!, index.get(b)!, seconds, both, path]] : []))
+save('info', [{ total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
+// Replace the old days' files with the new ones.
+for (const f of readdirSync('public/data')) if (/^trips/.test(f)) rmSync(`public/data/${f}`)
+for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, days.get(d)!)
+
+for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none')
+console.log({ tripsRepaired: fixed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })

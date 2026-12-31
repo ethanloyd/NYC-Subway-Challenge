@@ -1,0 +1,14 @@
+node_modules
+dist
+.cache
+# Rebuilt every day. The shoreline is kept, because it rarely changes.
+public/data/*
+!public/data/land.json
+# Copies made by "npx cap sync"
+android/app/src/main/assets/public
+ios/App/App/public
+*.apk
+*.aab
+*.keystore
+*.jks
+ios/App/CapApp-SPM/symlinks
