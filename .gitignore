@@ -12,3 +12,4 @@ ios/App/App/public
 *.keystore
 *.jks
 ios/App/CapApp-SPM/symlinks
+__pycache__

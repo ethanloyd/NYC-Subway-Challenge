@@ -25,6 +25,7 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `tools/make-icons.mjs` draws the app icon and splash screen
 - `tools/prepare-days.ts` turns raw recordings into small files
 - `.github/workflows/daily.yml` refreshes the trains every morning
+- `.github/workflows/record-london.yml` is a trial that records London's Tube all day, with `tools/record_london.py`, and rebuilds the trains that ran, with `tools/rebuild_london.py`. Check them with `python3 -m unittest discover -s test`
 - `tools/prepare-land.ts` builds the land shapes
 - `tools/prepare-walks.py` finds the shortest walks along real streets
 - `src/clean.ts` repairs mistakes in the recordings
