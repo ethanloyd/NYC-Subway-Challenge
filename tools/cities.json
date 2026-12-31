@@ -1,0 +1,36 @@
+{
+  "boston": {
+    "zone": "America/New_York",
+    "centre": [42.345, -71.11],
+    "box": [-71.27, 42.195, -70.98, 42.45],
+    "map": "https://cdn.mbta.com/MBTA_GTFS.zip",
+    "fewest": 800,
+    "routes": {
+      "Red": ["RL", "Red Line"],
+      "Mattapan": ["M", "Mattapan Line"],
+      "Orange": ["OL", "Orange Line"],
+      "Blue": ["BL", "Blue Line"],
+      "Green-B": ["B", "Green Line B"],
+      "Green-C": ["C", "Green Line C"],
+      "Green-D": ["D", "Green Line D"],
+      "Green-E": ["E", "Green Line E"]
+    }
+  },
+  "chicago": {
+    "zone": "America/Chicago",
+    "centre": [41.89, -87.72],
+    "box": [-87.93, 41.70, -87.57, 42.09],
+    "map": "https://www.transitchicago.com/downloads/sch_data/google_transit.zip",
+    "fewest": 700,
+    "routes": {
+      "Red": ["Rd", "Red Line"],
+      "Blue": ["Bl", "Blue Line"],
+      "Brn": ["Br", "Brown Line"],
+      "G": ["Gr", "Green Line"],
+      "Org": ["Or", "Orange Line"],
+      "P": ["Pr", "Purple Line"],
+      "Pink": ["Pk", "Pink Line"],
+      "Y": ["Yl", "Yellow Line"]
+    }
+  }
+}

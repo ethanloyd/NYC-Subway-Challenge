@@ -5,8 +5,10 @@ export interface Picture {
   detail: string
   challenge: string
   day: string
+  city: string
+  credit: string
   parts: [name: string, seconds: number, colour: string][]
-  land: { city: Path2D; other: Path2D; lines: Map<string, Path2D> }
+  land: { city: Path2D; other: Path2D; /** Lakes are cut out of the city's land. */ holes: boolean; lines: Map<string, Path2D> }
   legs: { colour: string | null; points: [number, number][] }[] // no colour means on foot
   stations: { x: number; y: number; got: boolean }[]
   lengthText: (seconds: number) => string
@@ -42,8 +44,8 @@ export function paintPicture(canvas: HTMLCanvasElement, p: Picture) {
   c.lineWidth = 40
   for (const [path, colour] of [[p.land.other, '#e3e4df'], [p.land.city, '#f7f6f1']] as const) {
     c.fillStyle = c.strokeStyle = colour
-    c.fill(path)
-    c.stroke(path)
+    c.fill(path, p.land.holes ? 'evenodd' : 'nonzero')
+    if (!p.land.holes) c.stroke(path)
   }
   c.globalAlpha = 0.25
   c.lineWidth = 4 / scale
@@ -92,7 +94,7 @@ export function paintPicture(canvas: HTMLCanvasElement, p: Picture) {
   c.fillRect(0, 0, W, TOP)
   c.fillRect(0, FOOT, W, H - FOOT)
   c.textBaseline = 'alphabetic'
-  write(`NYC Subway Challenge: ${p.challenge}`, 60, 70, 800, 32, YELLOW)
+  write(`${p.city === 'New York' ? 'NYC Subway Challenge' : p.city}: ${p.challenge}`, 60, 70, 800, 32, YELLOW)
   write(p.headline, 60, 155, 800, 80, '#fff')
   write(p.detail, 60, 212, 600, 34, SOFT)
   const sum = p.parts.reduce((n, q) => n + q[1], 0) || 1
@@ -107,5 +109,5 @@ export function paintPicture(canvas: HTMLCanvasElement, p: Picture) {
     write(p.lengthText(seconds), column, FOOT + 165, 800, 40, '#fff', 230)
   })
   write(`Real trains from ${p.day}. Play at ethanloyd.github.io/NYC-Subway-Challenge`, 60, FOOT + 222, 600, 25, '#fff')
-  write('Trains: subwaydata.nyc. Streets © OpenStreetMap contributors. Not affiliated with the MTA.', 60, FOOT + 260, 400, 21, SOFT)
+  write(p.credit, 60, FOOT + 260, 400, 21, SOFT)
 }
