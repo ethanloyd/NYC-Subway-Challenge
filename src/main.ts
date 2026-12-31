@@ -42,7 +42,7 @@ const linePaths = new Map<string, Path2D>()
 const cityLand = new Path2D(), otherLand = new Path2D()
 const boroughs: { name: string; x: number; y: number }[] = []
 /** One place on the map: a station, or several joined by a free transfer. */
-interface Place { group: number; name: string; x: number; y: number; parts: Station[]; lines: [string, string][] }
+interface Place { group: number; names: string[]; x: number; y: number; parts: Station[]; lines: [string, string][] }
 let places: Place[] = [] // busiest first, so big stations get their names drawn first
 let time = START, playing = false, speed = 60, picked: number | null = null
 // The run: the list of moves so far, where they lead, the ride under way, and the train being considered.
@@ -324,7 +324,8 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
   const visible = places.filter(p => { const [x, y] = toScreen(p.x, p.y); return x > -60 && y > -60 && x < width + 60 && y < height + 60 })
   ctx.lineCap = ctx.lineJoin = 'round'
   const ride = focus()
-  const stopsAt = ride && new Set(trips[ride.trip].stops.slice(ride.from, ride.to + 1).map(s => stations[s.station].group))
+  // The name each of its stops goes by. Joined stations can have several, such as Junius St and Livonia Av.
+  const stopsAt = ride && new Map(trips[ride.trip].stops.slice(ride.from, ride.to + 1).map(({ station }) => [stations[station].group, stations[station].name]))
   const faded = (p: Place) => stopsAt !== null && !stopsAt.has(p.group)
   // Faded stations go first, so they never cover one your train stops at.
   for (const p of [...visible].sort((a, b) => +faded(b) - +faded(a))) {
@@ -371,7 +372,9 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
     if (!on && scale < (stopsAt ? 0.03 : p.lines.length >= 6 ? 0.025 : p.lines.length >= 3 ? 0.04 : 0.055)) continue
     ctx.font = `${on || p.lines.length >= 6 ? 800 : 600} ${text}px Archivo, sans-serif`
     const badges = scale > 0.085 ? p.lines : [], tag = 17
-    const w = Math.max(ctx.measureText(p.name).width, badges.length * tag), h = text + 4 + (badges.length ? tag : 0)
+    const called = stopsAt?.get(p.group), names = called ? [called] : p.names
+    const w = Math.max(...names.map(n => ctx.measureText(n).width), badges.length * tag)
+    const base = names.length * (text + 2) + 2, h = base + (badges.length ? tag : 0)
     const spots = p.parts.map(s => toScreen(s.x, s.y)), gap = dot + ring + 5 + (scale > 0.06 ? size * 0.9 : 0)
     const xs = spots.map(s => s[0]), ys = spots.map(s => s[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2
     const tries: [number, number][] = [
@@ -385,19 +388,18 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
     used.push([x, y, w, h])
     ctx.strokeStyle = bg
     ctx.fillStyle = ink
-    ctx.strokeText(p.name, x, y + text / 2 + 2)
-    ctx.fillText(p.name, x, y + text / 2 + 2)
+    for (const paint of ['strokeText', 'fillText'] as const) names.forEach((n, i) => ctx[paint](n, x, y + text / 2 + 2 + i * (text + 2)))
     const idle = badges.length ? idleLines(world as GameWorld, p.group, badges.map(l => l[0]), time) : null
     badges.forEach(([letter, colour], i) => {
       ctx.globalAlpha = idle!.has(letter) ? 0.3 : 1
       ctx.fillStyle = colour
       ctx.beginPath()
-      ctx.roundRect(x + i * tag, y + text + 4, 15, 15, 4)
+      ctx.roundRect(x + i * tag, y + base, 15, 15, 4)
       ctx.fill()
       ctx.fillStyle = inkOn(colour)
       ctx.font = '800 11px Archivo, sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText(letter, x + i * tag + 7.5, y + text + 12)
+      ctx.fillText(letter, x + i * tag + 7.5, y + base + 8)
       ctx.textAlign = 'left'
     })
     ctx.globalAlpha = 1
@@ -519,7 +521,7 @@ const label = (main: string, extra = '') => {
   if (extra) s.append(make('small', extra))
   return s
 }
-const groupName = (g: number) => [...new Set(stations.filter(s => s.group === g).map(s => s.name))].join(' / ')
+const groupName = (g: number) => places.find(p => p.group === g)!.names.join(' / ')
 const changeText = (seconds: number) => (seconds ? `${lengthText(seconds)} to change` : run?.walked ? 'no change needed' : 'cross-platform change')
 const lastStop = (t: Trip) => stations[t.stops[t.stops.length - 1].station].name
 
@@ -793,8 +795,8 @@ async function openDay(day: Day) {
     const lines = [...(calls.get(group) ?? [])].filter(([k, n]) => n >= 20 && !/^\dX/.test(k)).map(([k]) => k.split(',') as [string, string])
     lines.sort((a, b) => a[0].localeCompare(b[0]))
     const count = (n: string) => parts.filter(s => s.name === n).length
-    const name = [...new Set(parts.map(s => s.name))].sort((a, b) => count(b) - count(a))[0]
-    return { group, name, parts, lines, x: parts.reduce((n, s) => n + s.x, 0) / parts.length, y: parts.reduce((n, s) => n + s.y, 0) / parts.length }
+    const names = [...new Set(parts.map(s => s.name))].sort((a, b) => count(b) - count(a))
+    return { group, names, parts, lines, x: parts.reduce((n, s) => n + s.x, 0) / parts.length, y: parts.reduce((n, s) => n + s.y, 0) / parts.length }
   }).sort((a, b) => b.lines.length - a.lines.length)
 
   endOfDay = trips.reduce((n, t) => Math.max(n, t.stops.at(-1)?.depart ?? 0), 0)
