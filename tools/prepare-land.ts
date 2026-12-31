@@ -96,7 +96,10 @@ for (const [outer] of clipping.intersection(coast, clipping.union(around as [P[]
 for (const b of JSON.parse(readFileSync(file, 'utf8')).features as Shape[]) {
   for (const ring of edges(b.geometry)) {
     const p = shrink(ring, 15)
-    if (p.length > 2 && area(p) > 1e4) rows.push([String(b.properties!.BoroName), p.flat()])
+    if (p.length > 2 && area(p) > 1e4) {
+      const name = String(b.properties!.BoroName)
+      rows.push([name === 'Staten Island' ? '' : name, p.flat()]) // not in the challenge, so drawn like New Jersey
+    }
   }
 }
 mkdirSync('public/data', { recursive: true })

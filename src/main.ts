@@ -21,7 +21,7 @@ const SAVE = 'subway-run'
 
 // The website reads the files next to it. The phone apps read the website's, to get new days, and
 // fall back to the copy inside the app when there's no internet.
-const FORMAT = 1
+const FORMAT = 2
 const SITE = 'https://ethanloyd.github.io/NYC-Subway-Challenge/data'
 const inApp = !!(window as { Capacitor?: { isNativePlatform(): boolean } }).Capacitor?.isNativePlatform()
 let home = './data', offline = false, outdated = false
@@ -583,8 +583,7 @@ function showBoard() {
     note = next.length ? (playing ? 'Next trains:' : 'Clock paused. Next trains:') : 'No more trains in this recording.'
     rows = next.map(d => row([badge(trips[d.trip]), label(lastStop(trips[d.trip])), make('time', clockText(d.depart))]))
     if (run) buttons = [['Back to my station', () => { picked = here; keepInView(stations[run!.station]); showBoard() }]]
-    else if (stations.some(s => s.group === picked && s.credit)) buttons = [[`Start here at ${clockText(time)}`, () => startRun(picked!)]]
-    else note += ' Staten Island isn\'t part of the challenge.'
+    else buttons = [[`Start here at ${clockText(time)}`, () => startRun(picked!)]]
   }
 
   // Buttons first on the free map so "Start" is easy to find; otherwise after the list.
@@ -798,7 +797,7 @@ async function openDay(day: Day) {
     return { group, name, parts, lines, x: parts.reduce((n, s) => n + s.x, 0) / parts.length, y: parts.reduce((n, s) => n + s.y, 0) / parts.length }
   }).sort((a, b) => b.lines.length - a.lines.length)
 
-  endOfDay = trips.reduce((n, t) => Math.max(n, t.stops[t.stops.length - 1].depart), 0)
+  endOfDay = trips.reduce((n, t) => Math.max(n, t.stops.at(-1)?.depart ?? 0), 0)
   overKey = '' // the lines at each station may differ, so repaint the names
   showBoard()
 }
@@ -907,9 +906,7 @@ async function start() {
   watchSize.observe(canvas)
   width = canvas.clientWidth
   height = canvas.clientHeight
-  // Fit everything except Staten Island, which is far from the rest.
-  const main = stations.filter(s => s.x > -9000)
-  const xs = main.map(s => s.x), ys = main.map(s => s.y)
+  const xs = stations.map(s => s.x), ys = stations.map(s => s.y)
   const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
   scale = Math.min((width - 40) / (right - left), (height - 40) / (bottom - top))
   midX = (left + right) / 2

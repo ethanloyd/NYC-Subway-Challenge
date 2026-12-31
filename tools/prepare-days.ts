@@ -207,7 +207,7 @@ for (const [route, f] of trips) for (let i = 3; i < f.length; i += 3) {
   const m = pairs.get(key)!
   m.set(route, (m.get(route) ?? 0) + 1)
 }
-const tracks: unknown[] = []
+const tracks: [number, number, string[], number[]][] = []
 let straight = 0
 for (const [key, used] of pairs) {
   const [a, b] = key.split(',').map(Number)
@@ -233,22 +233,28 @@ for (const [key, used] of pairs) {
 }
 
 // ---- write ----
+// The challenge leaves out Staten Island, so nothing from there goes into the game. Its trains keep an
+// empty place in the lists, because saved runs remember every train by its number.
+const inGame = (station: number) => credit[station] > 0
+const size = credit.filter(Boolean).length
+if (credit.slice(0, size).some(c => !c)) throw new Error('Staten Island is no longer last in the station list')
+const strip = (rows: [string, number[]][]) => rows.map(([route, f]) => [route, f.length && inGame(f[0]) ? f : []])
 mkdirSync('public/data', { recursive: true })
 const save = (name: string, rows: unknown[]) =>
   writeFileSync(`public/data/${name}.json`, `[\n${rows.map(r => JSON.stringify(r)).join(',\n')}\n]\n`)
-save('stations', parents.map((s, i) => [s.stop_name, ...xy[i], root(i), credit[i]]))
-save('changes', changes)
-save('tracks', tracks)
+save('stations', parents.map((s, i) => [s.stop_name, ...xy[i], root(i), credit[i]]).slice(0, size))
+save('changes', changes.filter(([a, b]) => inGame(a) && inGame(b)))
+save('tracks', tracks.filter(([a, b]) => inGame(a) && inGame(b)))
 // Walks were worked out ahead of time by tools/prepare-walks.py. Swap MTA station ids for our row numbers.
 const walks = JSON.parse(readFileSync('data/walks.json', 'utf8')) as [string, string, number, number, number[]][]
 save('walks', walks.flatMap(([a, b, seconds, both, path]) =>
   index.has(a) && index.has(b) ? [[index.get(a)!, index.get(b)!, seconds, both, path]] : []))
 // Phone apps read these files too. Raise `format` here and in src/main.ts if a change would confuse an older app.
-save('info', [{ format: 1, total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
+save('info', [{ format: 2, total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
 // Replace the old days' files with the new ones.
 for (const f of readdirSync('public/data')) if (/^(trips|night)-/.test(f)) rmSync(`public/data/${f}`)
-for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, days.get(d)!)
-for (const { date } of playable) save(`night-${date}`, nightBefore(date))
+for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, strip(days.get(d)!))
+for (const { date } of playable) save(`night-${date}`, strip(nightBefore(date)))
 
 for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none', p.gaps.length ? `gaps: ${JSON.stringify(p.gaps)}` : '')
 console.log({ tripsRepaired: fixed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })

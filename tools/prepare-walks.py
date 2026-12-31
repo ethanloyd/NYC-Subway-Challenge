@@ -144,8 +144,7 @@ def main():
     print(len(network), 'corners in the main network, of', len(joins))
 
     names = json.load(open('public/data/stations.json'))  # name, x, y, group, official number
-    ids = [r['stop_id'] for r in csv.DictReader(open('.cache/gtfs/stops.txt', encoding='utf-8-sig')) if r['location_type'] == '1']
-    assert len(ids) == len(names), 'Run "npm run data" first, so the two station lists match'
+    ids = [r['stop_id'] for r in csv.DictReader(open('.cache/gtfs/stops.txt', encoding='utf-8-sig')) if r['location_type'] == '1'][:len(names)]  # Staten Island comes last, and isn't in the game
     grid = defaultdict(list)
     for c in network & street:
         grid[int(spots[c][0] // SNAP), int(spots[c][1] // SNAP)].append(c)
