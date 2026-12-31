@@ -2,7 +2,8 @@
 // Usage: npm run data                 the last 7 playable days
 //        npm run data -- 3            the last 3
 //        npm run data -- 7 2026-12-28 the 7 up to that date
-// A day is playable once the day after it is recorded too, because a 21-hour run crosses midnight.
+// A day is playable once the days on both sides are recorded too. A 21-hour run can cross midnight, and
+// the trains running between midnight and about 5 AM are filed under the day before.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { simplify, toXY, type P } from './geo.ts'
@@ -31,9 +32,9 @@ function fetchDay(d: string): boolean {
   renameSync(partial, dir) // only a complete day gets the real name
   return true
 }
-// One extra day for the last run's second half, and a few spare in case the newest isn't posted yet.
+// One extra day at each end, and a few spare in case the newest isn't posted yet.
 const recorded: string[] = []
-for (let back = 0; recorded.length <= wanted && back < wanted + 5; back++) {
+for (let back = 0; recorded.length < wanted + 2 && back < wanted + 5; back++) {
   const d = addDays(last, -back)
   if (fetchDay(d)) recorded.unshift(d)
   else console.warn(`No recording for ${d}`)
@@ -137,10 +138,28 @@ for (const d of recorded) {
 }
 const trips = [...days.values()].flat()
 
+/** Trains from the day before that were still running after midnight, timed from this day's midnight. */
+function nightBefore(d: string): [string, number[]][] {
+  const before = addDays(d, -1), gap = midnightOf(d) - midnightOf(before)
+  return days.get(before)!.flatMap(([route, flat]): [string, number[]][] => {
+    // Drop the stops that were over by midnight, except the last, so a train between stations still shows.
+    let end = 0, from = 0, left = 0
+    for (let i = 0; i < flat.length; i += 3) {
+      end += flat[i + 1] + flat[i + 2]
+      if (end <= gap) { from = i; left = end }
+    }
+    const rest = flat.slice(from)
+    if (end <= gap || rest.length < 6) return []
+    if (left) rest[1] = left - rest[2] - gap
+    else rest[1] -= gap
+    return [[route, rest]]
+  })
+}
+
 // Some stations close for building work, so a day may not have all 472. Check which ones trains really used.
-const playable = [...days.keys()].filter(d => days.has(addDays(d, 1))).slice(-wanted).map(d => {
+const playable = [...days.keys()].filter(d => days.has(addDays(d, -1)) && days.has(addDays(d, 1))).slice(-wanted).map(d => {
   const open = new Set<number>()
-  for (const [, f] of [...days.get(d)!, ...days.get(addDays(d, 1))!]) for (let i = 0; i < f.length; i += 3) open.add(credit[f[i]])
+  for (const [, f] of [...nightBefore(d), ...days.get(d)!, ...days.get(addDays(d, 1))!]) for (let i = 0; i < f.length; i += 3) open.add(credit[f[i]])
   const closed = [...new Set(credit)].filter(c => c && !open.has(c)).map(c => parents[credit.indexOf(c)].stop_name)
   return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed }
 })
@@ -215,8 +234,9 @@ save('walks', walks.flatMap(([a, b, seconds, both, path]) =>
 // Phone apps read these files too. Raise `format` here and in src/main.ts if a change would confuse an older app.
 save('info', [{ format: 1, total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
 // Replace the old days' files with the new ones.
-for (const f of readdirSync('public/data')) if (/^trips/.test(f)) rmSync(`public/data/${f}`)
+for (const f of readdirSync('public/data')) if (/^(trips|night)-/.test(f)) rmSync(`public/data/${f}`)
 for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, days.get(d)!)
+for (const { date } of playable) save(`night-${date}`, nightBefore(date))
 
 for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none')
 console.log({ tripsRepaired: fixed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })

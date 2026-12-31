@@ -31,7 +31,23 @@
   <button id="play">Pause</button>
   <button id="undo">Undo</button>
   <button id="end">End run</button>
-  <input id="time" type="range" min="0" max="86400" step="60" aria-label="Time of day">
+  <div id="timeline">
+    <label for="time">Drag to choose when your run starts</label>
+    <input id="time" type="range" min="0" max="86400" step="60">
+    <!-- One dash an hour, midnight to midnight. The ends line up with the middle of the slider's knob. -->
+    <div id="hours" aria-hidden="true">
+      <svg viewBox="0 0 24 10" preserveAspectRatio="none"><path d="M0 0v10M1 0v4M2 0v4M3 0v7M4 0v4M5 0v4M6 0v10M7 0v4M8 0v4M9 0v7M10 0v4M11 0v4M12 0v10M13 0v4M14 0v4M15 0v7M16 0v4M17 0v4M18 0v10M19 0v4M20 0v4M21 0v7M22 0v4M23 0v4M24 0v10"/></svg>
+      <span style="left: 0.0%">12 AM</span>
+      <span style="left: 12.5%" class=minor>3 AM</span>
+      <span style="left: 25.0%">6 AM</span>
+      <span style="left: 37.5%" class=minor>9 AM</span>
+      <span style="left: 50.0%">Noon</span>
+      <span style="left: 62.5%" class=minor>3 PM</span>
+      <span style="left: 75.0%">6 PM</span>
+      <span style="left: 87.5%" class=minor>9 PM</span>
+      <span style="left: 100.0%">12 AM</span>
+    </div>
+  </div>
   <label>Speed
     <select id="speed">
       <option value="10">10x</option>

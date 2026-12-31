@@ -14,8 +14,8 @@ interface Track { colours: string[]; pts: XY[]; dist: number[] }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('map')
 const ctx = canvas.getContext('2d')!
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-const START = 17.5 * 3600 // 5:30 PM, just before the busiest moment
+const START = 2 * 3600 // 2 AM, about when recent record attempts set off from the Rockaways
+const MIDNIGHT = 24 * 3600 // the latest a run can start; the recording goes on into the next day
 const RECORD = 21 * 3600 + 14 * 60 + 42
 const SAVE = 'subway-run'
 
@@ -43,7 +43,7 @@ const boroughs: { name: string; x: number; y: number }[] = []
 /** One place on the map: a station, or several joined by a free transfer. */
 interface Place { group: number; name: string; x: number; y: number; parts: Station[]; lines: [string, string][] }
 let places: Place[] = [] // busiest first, so big stations get their names drawn first
-let time = START, playing = !calm, speed = 60, picked: number | null = null
+let time = START, playing = false, speed = 60, picked: number | null = null
 // The run: the list of moves so far, where they lead, the ride under way, and the train being considered.
 let moves: Move[] = [], run: RunState | null = null
 let riding: { trip: number; from: number; to: number } | null = null
@@ -342,6 +342,14 @@ function save() {
   } catch { /* private browsing: the run just won't be remembered */ }
 }
 
+/** Set the clock and the timeline's knob. */
+function moveTo(seconds: number) {
+  time = seconds
+  const knob = $<HTMLInputElement>('time')
+  knob.value = String(time)
+  knob.setAttribute('aria-valuetext', clockText(time))
+}
+
 /** Go to wherever the list of moves leads. */
 function settle() {
   run = play(world, moves)
@@ -351,7 +359,7 @@ function settle() {
   if (run) {
     time = run.time
     picked = stations[run.station].group
-  }
+  } else moveTo(Math.min(time, MIDNIGHT))
   document.body.classList.toggle('running', run !== null)
   save()
   setPlaying(false)
@@ -486,7 +494,7 @@ function showBoard() {
     note = next.length ? (playing ? 'Next trains:' : 'Clock paused. Next trains:') : 'No more trains in this recording.'
     rows = next.map(d => row([badge(trips[d.trip]), label(lastStop(trips[d.trip])), make('time', clockText(d.depart))]))
     if (run) buttons = [['Back to my station', () => { picked = here; keepInView(stations[run!.station]); showBoard() }]]
-    else if (stations.some(s => s.group === picked && s.credit)) buttons = [['Start a run here', () => startRun(picked!)]]
+    else if (stations.some(s => s.group === picked && s.credit)) buttons = [[`Start here at ${clockText(time)}`, () => startRun(picked!)]]
     else note += ' Staten Island isn\'t part of the challenge.'
   }
 
@@ -593,7 +601,7 @@ function tap(x: number, y: number) {
 
 $('in').onclick = () => zoomAt(1.6)
 $('out').onclick = () => zoomAt(1 / 1.6)
-$('play').onclick = () => { if (time >= endOfDay) time = 0; setPlaying(!playing) }
+$('play').onclick = () => { if (time >= MIDNIGHT) moveTo(0); setPlaying(!playing) }
 $('close').onclick = () => { picked = null; showBoard() }
 $<HTMLSelectElement>('speed').onchange = e => { speed = +(e.target as HTMLSelectElement).value }
 $('undo').onclick = undo
@@ -621,10 +629,11 @@ $('end').onclick = () => {
   $('end').textContent = 'End run'
   moves = []
   picked = null
+  time = START
   setSpeed(60)
   settle()
 }
-$<HTMLInputElement>('time').oninput = e => { time = +(e.target as HTMLInputElement).value; showBoard() }
+$<HTMLInputElement>('time').oninput = e => { moveTo(+(e.target as HTMLInputElement).value); showBoard() }
 
 const watchSize = new ResizeObserver(() => {
   width = canvas.clientWidth
@@ -647,10 +656,11 @@ const unpack = (file: [string, number[]][], shift: number): Trip[] => file.map((
   return { letter: routes[route][0], colour: routes[route][1], stops }
 })
 
-/** Load a day's trains, and the day after so a run can cross midnight. */
+/** Load a day's trains, the ones still out from the night before, and the day after so a run can cross midnight. */
 async function openDay(day: Day) {
-  const [today, tomorrow] = await Promise.all([load(`trips-${day.date}`), load(`trips-${day.next}`)])
-  trips = [...unpack(today, 0), ...unpack(tomorrow, day.nextMidnight - day.midnight)]
+  const [today, tomorrow, night] = await Promise.all([load(`trips-${day.date}`), load(`trips-${day.next}`), load(`night-${day.date}`)])
+  // Saved runs remember trains by their place in this list, so new kinds of train go on the end.
+  trips = [...unpack(today, 0), ...unpack(tomorrow, day.nextMidnight - day.midnight), ...unpack(night, 0)]
   world = { ...world, trips, departures: buildDepartures(trips, stations) }
   date = day.date
   total = official - day.closed.length
@@ -674,8 +684,6 @@ async function openDay(day: Day) {
   }).sort((a, b) => b.lines.length - a.lines.length)
 
   endOfDay = trips.reduce((n, t) => Math.max(n, t.stops[t.stops.length - 1].depart), 0)
-  $<HTMLInputElement>('time').max = String(endOfDay)
-  $<HTMLInputElement>('time').value = String(time = Math.min(time, endOfDay))
   overKey = '' // the lines at each station may differ, so repaint the names
   showBoard()
 }
@@ -815,9 +823,9 @@ async function start() {
   let before = performance.now(), boardAt = 0
   const frame = (now: number) => {
     if (playing) {
-      time = Math.min(endOfDay, time + (Math.min(now - before, 250) / 1000) * speed)
-      $<HTMLInputElement>('time').value = String(time)
-      if (time >= endOfDay) setPlaying(false)
+      const stop = run ? endOfDay : MIDNIGHT
+      moveTo(Math.min(stop, time + (Math.min(now - before, 250) / 1000) * speed))
+      if (time >= stop) setPlaying(false)
       if (riding) {
         const t = trips[riding.trip], p = whereIs(t.stops, time)
         const at = p?.kind === 'moving' ? pointOn(p.from, p.to, p.along) : stations[p ? p.at : t.stops[riding.from].station]
@@ -834,7 +842,7 @@ async function start() {
     draw()
     requestAnimationFrame(frame)
   }
-  $<HTMLInputElement>('time').value = String(time)
+  moveTo(time)
   requestAnimationFrame(frame)
 }
 
