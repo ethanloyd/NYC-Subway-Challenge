@@ -12,6 +12,10 @@
 <header>
   <h1 id="clock">Loading</h1>
   <p id="day">Getting the trains ready</p>
+  <div id="count" hidden>
+    <p><b id="done">0</b> / <span id="total">472</span> <small>stations</small></p>
+    <progress id="share" aria-label="Stations completed" value="0" max="472"></progress>
+  </div>
   <select id="pick" aria-label="Day to play" hidden></select>
   <p id="say" role="status"></p>
 </header>

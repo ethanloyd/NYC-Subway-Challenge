@@ -79,12 +79,18 @@ const under = document.createElement('canvas'), over = document.createElement('c
 let underKey = '', overKey = '', fonts = 0
 document.fonts.ready.then(() => fonts++)
 
+/** The train you're on, or thinking about, and the stops you'd ride between. Everything else fades. */
+function focus(): { trip: number; from: number; to: number } | null {
+  if (riding) return riding
+  return choice && { trip: choice.trip, from: choice.stop, to: trips[choice.trip].stops.length - 1 }
+}
+
 function draw() {
   const css = getComputedStyle(document.documentElement)
   const [bg, ink, soft, water, away] = ['--bg', '--ink', '--soft', '--water', '--away'].map(v => css.getPropertyValue(v))
   const ratio = canvas.width / width
   const seen = visitedNow()
-  const view = [midX, midY, scale, canvas.width, canvas.height, bg, fonts].join()
+  const view = [midX, midY, scale, canvas.width, canvas.height, bg, fonts, ...Object.values(focus() ?? {})].join()
   if (view !== underKey) { underKey = view; paintUnder(layer(under, ratio), bg, water, away, soft) }
   const topView = [view, picked, seen.size].join()
   if (topView !== overKey) { overKey = topView; paintOver(layer(over, ratio), bg, ink, seen) }
@@ -98,7 +104,12 @@ function draw() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   if (walking) drawWalker()
   $('clock').textContent = clockText(time)
-  $('day').textContent = run ? `${seen.size} of ${total} stations, ${lengthText(elapsed())}` : ''
+  $('day').textContent = run ? `${lengthText(elapsed())} so far` : ''
+  $('count').hidden = !run
+  $('done').textContent = String(seen.size)
+  $('total').textContent = String(total)
+  $<HTMLProgressElement>('share').value = seen.size
+  $<HTMLProgressElement>('share').max = total
 }
 
 /** Where you are on foot, somewhere along the route. */
@@ -190,15 +201,62 @@ function paintUnder(ctx: CanvasRenderingContext2D, bg: string, water: string, aw
   }
   inMetres(() => {
     ctx.lineWidth = Math.min(6, 1.5 + scale * 40) / scale
-    ctx.globalAlpha = 0.7
+    const ride = focus()
+    ctx.globalAlpha = ride ? 0.16 : 0.7
     for (const [colour, path] of linePaths) { ctx.strokeStyle = colour; ctx.stroke(path) }
+    if (!ride) return
+    // The whole route of this train, then the part you ride on top, thicker.
+    const { stops, colour } = trips[ride.trip]
+    ctx.strokeStyle = colour
+    for (const [from, to, alpha, wide] of [[0, stops.length - 1, 0.5, 1], [ride.from, ride.to, 1, 1.8]]) {
+      ctx.globalAlpha = alpha
+      ctx.lineWidth = wide * Math.min(6, 1.5 + scale * 40) / scale
+      ctx.beginPath()
+      for (let i = from; i < to; i++) {
+        const [a, b] = [stops[i].station, stops[i + 1].station]
+        tracks.get(a < b ? `${a},${b}` : `${b},${a}`)!.pts.forEach((q, k) => (k ? ctx.lineTo(...q) : ctx.moveTo(...q)))
+      }
+      ctx.stroke()
+    }
   })
+  const ride = focus()
+  if (ride) drawArrows(ctx, ride)
+}
+
+/** Arrowheads along the ride, pointing the way the train goes. They sit between stops, so no dot covers them. */
+function drawArrows(ctx: CanvasRenderingContext2D, { trip, from, to }: { trip: number; from: number; to: number }) {
+  const { stops } = trips[trip], size = Math.max(4, Math.min(7, scale * 130))
+  let since = Infinity // pixels since the last arrow
+  ctx.lineCap = ctx.lineJoin = 'round'
+  for (let i = from; i < to; i++) {
+    const a = stops[i].station, b = stops[i + 1].station
+    const long = tracks.get(a < b ? `${a},${b}` : `${b},${a}`)!.dist.at(-1)! * scale
+    const n = long < 18 || since + long / 2 < 34 ? 0 : Math.max(1, Math.floor(long / 60))
+    since += long
+    for (let k = 0; k < n; k++) {
+      const p = pointOn(a, b, (k + 0.5) / n), [x, y] = toScreen(p.x, p.y)
+      since = long / n / 2
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(p.angle)
+      ctx.beginPath()
+      ctx.moveTo(-size * 0.5, -size)
+      ctx.lineTo(size * 0.5, 0)
+      ctx.lineTo(-size * 0.5, size)
+      for (const [colour, w] of [['#16181d', size * 0.55 + 3], ['#fff', size * 0.55]] as const) {
+        ctx.strokeStyle = colour
+        ctx.lineWidth = w
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+  }
 }
 
 function drawTrains(bg: string) {
   // Trains run on the right-hand side of the line, so they don't cover the stations.
   const size = trainSize(), side = size * 0.5 + Math.min(6, scale * 100)
-  const mine = riding && trips[riding.trip]
+  const ride = focus(), mine = ride && trips[ride.trip]
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   let running = 0
@@ -221,7 +279,7 @@ function drawTrains(bg: string) {
     ctx.translate(x, y)
     if (mine) {
       if (t === mine) ctx.scale(1.6, 1.6)
-      else ctx.globalAlpha = 0.45
+      else ctx.globalAlpha = 0.18
     }
     if (size < 12) ctx.rotate(spot.angle)
     ctx.fillStyle = t.colour
@@ -249,7 +307,12 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
   const size = trainSize(), dot = Math.max(1.6, Math.min(6.5, scale * 110)), ring = Math.min(2.5, 0.8 + scale * 25)
   const visible = places.filter(p => { const [x, y] = toScreen(p.x, p.y); return x > -60 && y > -60 && x < width + 60 && y < height + 60 })
   ctx.lineCap = ctx.lineJoin = 'round'
-  for (const p of visible) {
+  const ride = focus()
+  const stopsAt = ride && new Set(trips[ride.trip].stops.slice(ride.from, ride.to + 1).map(s => stations[s.station].group))
+  const faded = (p: Place) => stopsAt !== null && !stopsAt.has(p.group)
+  // Faded stations go first, so they never cover one your train stops at.
+  for (const p of [...visible].sort((a, b) => +faded(b) - +faded(a))) {
+    ctx.globalAlpha = faded(p) ? 0.16 : 1
     const spots = p.parts.map(s => toScreen(s.x, s.y)), on = p.group === picked
     const outline = (r: number, colour: string) => {
       ctx.strokeStyle = colour
@@ -276,15 +339,20 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
     })
   }
 
+  ctx.globalAlpha = 1
+
   // Names. Big stations go first and appear earlier, and a name is skipped if it has no room.
-  const dots = visible.flatMap(p => p.parts.map(s => [...toScreen(s.x, s.y), p.group] as const))
+  const dots = visible.filter(p => !faded(p)).flatMap(p => p.parts.map(s => [...toScreen(s.x, s.y), p.group] as const))
   const used: [number, number, number, number][] = []
   const text = scale > 0.12 ? 14 : 13
   ctx.textAlign = 'left'
   ctx.lineWidth = 4
-  for (const p of [...visible].sort((a, b) => +(b.group === picked) - +(a.group === picked))) {
-    const on = p.group === picked
-    if (!on && scale < (p.lines.length >= 6 ? 0.025 : p.lines.length >= 3 ? 0.04 : 0.055)) continue
+  const exit = riding ? stations[trips[riding.trip].stops[riding.to].station].group : null
+  const first = (p: Place) => +(p.group === picked || p.group === exit)
+  for (const p of [...visible].sort((a, b) => first(b) - first(a))) {
+    const on = first(p) === 1
+    if (faded(p) && !on) continue
+    if (!on && scale < (stopsAt ? 0.03 : p.lines.length >= 6 ? 0.025 : p.lines.length >= 3 ? 0.04 : 0.055)) continue
     ctx.font = `${on || p.lines.length >= 6 ? 800 : 600} ${text}px Archivo, sans-serif`
     const badges = scale > 0.085 ? p.lines : [], tag = 17
     const w = Math.max(ctx.measureText(p.name).width, badges.length * tag), h = text + 4 + (badges.length ? tag : 0)
@@ -465,8 +533,8 @@ function showBoard() {
     if (all.length > listed) buttons.push(['Farther', () => { listed += 6; showBoard() }])
   } else if (run && picked === here && choice) {
     const d = choice, t = trips[d.trip]
-    title = `Ride the ${t.letter}. Where will you get off?`
-    note = `Leaves at ${clockText(d.depart)}. The number is how many new stations you collect.`
+    title = `${t.letter} toward ${lastStop(t)}`
+    note = `Where will you get off? Leaves at ${clockText(d.depart)}. The number is how many new stations you collect.`
     rows = t.stops.slice(d.stop + 1).map((s, i) => {
       const to = d.stop + 1 + i, n = newStations(world, run!, d.trip, d.stop, to).size
       return row([make('b', `+${n}`, n ? 'gain' : 'none'), label(stations[s.station].name), make('time', clockText(s.arrive))], () => board(to))
@@ -504,11 +572,15 @@ function showBoard() {
   $('note').textContent = note
   $('next').replaceChildren(...rows)
   $('lines').replaceChildren(...(riding || walking || choice || choosingWalk ? [] : places.find(p => p.group === picked)!.lines).map(([letter, colour]) => badge({ letter, colour, stops: [] })))
-  actions.replaceChildren(...buttons.map(([text, act]) => {
-    const b = make('button', text)
+  // While a train moves this runs twice a second. Keep the same buttons, or a tap that lands
+  // just as they are replaced does nothing.
+  while (actions.children.length > buttons.length) actions.lastChild!.remove()
+  while (actions.children.length < buttons.length) actions.append(make('button'))
+  buttons.forEach(([text, act], i) => {
+    const b = actions.children[i] as HTMLButtonElement
+    if (b.textContent !== text) b.textContent = text
     b.onclick = act
-    return b
-  }))
+  })
   $('close').hidden = run !== null
 }
 
@@ -522,10 +594,14 @@ function setPlaying(on: boolean) {
 function keepInView(s: Station, always = false) {
   const panel = $('board'), [sx, sy] = toScreen(s.x, s.y)
   const wide = width > 700
-  const cx = wide ? width / 2 + 100 : width / 2, cy = panel.hidden || wide ? height / 2 : Math.max(120, panel.offsetTop / 2 + 40)
-  const hidden = !panel.hidden && sy > panel.offsetTop - 30 && sx < panel.offsetLeft + panel.offsetWidth + 20
+  const beside = !panel.hidden && panel.offsetLeft > 100 // a phone on its side: the panel is on the right
+  const cx = beside ? panel.offsetLeft / 2 : wide ? width / 2 + 100 : width / 2
+  const cy = beside ? height * 0.7 : panel.hidden || wide ? height / 2 : Math.max(120, panel.offsetTop / 2 + 40)
+  const hidden = !panel.hidden && sy > panel.offsetTop - 30 && sx > panel.offsetLeft - 20 && sx < panel.offsetLeft + panel.offsetWidth + 20
+  const top = document.querySelector('header')!
+  const underClock = sx < top.offsetLeft + top.offsetWidth + 15 && sy < top.offsetTop + top.offsetHeight + 15
   const outside = sx < 30 || sx > width - 30 || sy < 110 || sy > height - 30
-  if (!hidden && !outside && !always) return
+  if (!hidden && !outside && !underClock && !always) return
   midX = s.x - (cx - width / 2) / scale
   midY = s.y - (cy - height / 2) / scale
 }
