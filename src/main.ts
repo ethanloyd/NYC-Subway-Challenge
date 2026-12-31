@@ -19,8 +19,15 @@ const START = 17.5 * 3600 // 5:30 PM, just before the busiest moment
 const RECORD = 21 * 3600 + 14 * 60 + 42
 const SAVE = 'subway-run'
 
+// The website reads the files next to it. The phone apps read the website's, to get new days, and
+// fall back to the copy inside the app when there's no internet.
+const FORMAT = 1
+const SITE = 'https://ethanloyd.github.io/NYC-Subway-Challenge/data'
+const inApp = !!(window as { Capacitor?: { isNativePlatform(): boolean } }).Capacitor?.isNativePlatform()
+let home = './data', offline = false, outdated = false
+
 const load = async (name: string, fresh = false) => {
-  const r = await fetch(`./data/${name}.json`, fresh ? { cache: 'no-cache' } : {})
+  const r = await fetch(`${home}/${name}.json`, fresh ? { cache: 'no-cache' } : {})
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
   return r.json()
 }
@@ -679,7 +686,28 @@ const dayName = (d: string) => {
 }
 
 async function start() {
-  const [info, st, ch, tr, land, onFoot] = await Promise.all([load('info', true), ...['stations', 'changes', 'tracks', 'land', 'walks'].map(n => load(n))])
+  // All the files must come from the same place, because they refer to each other by row number.
+  const loadAll = () => Promise.all([load('info', true), ...['stations', 'changes', 'tracks', 'land', 'walks'].map(n => load(n))])
+  let files: Awaited<ReturnType<typeof loadAll>> | null = null
+  if (inApp && !sessionStorage.getItem('offline')) {
+    home = SITE
+    const tooSlow = new Promise<never>((_, no) => setTimeout(() => no(new Error('The website took too long')), 8000))
+    try {
+      files = await Promise.race([loadAll(), tooSlow])
+      outdated = files[0][0].format !== FORMAT
+      if (outdated) throw new Error('This app is too old for the new files')
+    } catch (err) {
+      console.warn(err)
+      files = null
+    }
+  }
+  sessionStorage.removeItem('offline')
+  if (!files) {
+    home = './data'
+    offline = inApp
+    files = await loadAll()
+  }
+  const [info, st, ch, tr, land, onFoot] = files
   official = info[0].total
   routes = info[0].routes
   days = info[0].days
@@ -744,7 +772,14 @@ async function start() {
   let kept: { date: string; moves: Move[] } | null = null
   try { kept = JSON.parse(localStorage.getItem(SAVE) ?? 'null') } catch { /* nothing usable was saved */ }
   const keptDay = days.find(d => d.date === kept?.date)
-  await openDay(keptDay ?? days[days.length - 1])
+  try { await openDay(keptDay ?? days[days.length - 1]) }
+  catch (err) {
+    if (home !== SITE) throw err
+    // The connection dropped partway, so start again with the copy inside the app.
+    sessionStorage.setItem('offline', '1')
+    location.reload()
+    return
+  }
 
   watchSize.observe(canvas)
   width = canvas.clientWidth
@@ -768,7 +803,12 @@ async function start() {
     moves = []
     $('say').textContent = 'Your saved run no longer matches the train data, so it can\'t continue.'
   }
-  if (kept && !keptDay) $('say').textContent = `Your run on ${dayName(kept.date)} is too old to continue. Pick a newer day.`
+  if (kept && !keptDay) $('say').textContent = offline && !outdated
+    ? `Your run on ${dayName(kept.date)} needs the internet. Connect and reopen the app to continue it.`
+    : `Your run on ${dayName(kept.date)} is too old to continue. Pick a newer day.`
+  else if (offline && !run) $('say').textContent = outdated
+    ? 'Update the app to get new days. These are the ones saved in it.'
+    : 'No connection, so these are the days saved in the app.'
   if (!run) setPlaying(playing)
   $('pick').hidden = false
 

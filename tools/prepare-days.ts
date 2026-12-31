@@ -212,7 +212,8 @@ save('tracks', tracks)
 const walks = JSON.parse(readFileSync('data/walks.json', 'utf8')) as [string, string, number, number, number[]][]
 save('walks', walks.flatMap(([a, b, seconds, both, path]) =>
   index.has(a) && index.has(b) ? [[index.get(a)!, index.get(b)!, seconds, both, path]] : []))
-save('info', [{ total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
+// Phone apps read these files too. Raise `format` here and in src/main.ts if a change would confuse an older app.
+save('info', [{ format: 1, total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
 // Replace the old days' files with the new ones.
 for (const f of readdirSync('public/data')) if (/^trips/.test(f)) rmSync(`public/data/${f}`)
 for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, days.get(d)!)
