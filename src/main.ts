@@ -3,12 +3,12 @@ import '@fontsource/archivo/latin-600.css'
 import '@fontsource/archivo/latin-800.css'
 import type { Stop } from './clean.ts'
 import { clockText, whereIs } from './replay.ts'
-import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, lead, leadText } from './run.ts'
+import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign } from './run.ts'
 
 type XY = [number, number]
 interface Station { name: string; x: number; y: number; group: number; credit: number }
 interface Trip { letter: string; colour: string; stops: Stop[] }
-interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[] }
+interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[]; gaps?: { lines: string; from: number; to: number }[] }
 interface Track { colours: string[]; pts: XY[]; dist: number[] }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -36,6 +36,7 @@ const load = async (name: string, fresh = false) => {
 let stations: Station[] = [], trips: Trip[] = [], endOfDay = 86400, official = 472, total = 472, date = ''
 let days: Day[] = [], routes: Record<string, [string, string]> = {}
 let world: World
+type GameWorld = World & { trips: Trip[] }
 const tracks = new Map<string, Track>()
 const linePaths = new Map<string, Path2D>()
 const cityLand = new Path2D(), otherLand = new Path2D()
@@ -48,7 +49,7 @@ let time = START, playing = false, speed = 60, picked: number | null = null
 let moves: Move[] = [], run: RunState | null = null
 let riding: { trip: number; from: number; to: number } | null = null
 let walking: { to: number; start: number; end: number; path: number[]; dist: number[] } | null = null
-let choice: Departure | null = null, listed = 6, choosingWalk = false
+let choice: Departure | null = null, listed = 6, choosingWalk = false, only: string | null = null // show just this line's trains
 let scale = 0.02, midX = 0, midY = 0 // pixels per metre, and the map point in the middle of the screen
 let width = 0, height = 0
 
@@ -92,7 +93,7 @@ function draw() {
   const seen = visitedNow()
   const view = [midX, midY, scale, canvas.width, canvas.height, bg, fonts, ...Object.values(focus() ?? {})].join()
   if (view !== underKey) { underKey = view; paintUnder(layer(under, ratio), bg, water, away, soft) }
-  const topView = [view, picked, seen.size].join()
+  const topView = [view, picked, seen.size, scale > 0.085 && Math.floor(time / 900)].join() // line badges follow the time of day
   if (topView !== overKey) { overKey = topView; paintOver(layer(over, ratio), bg, ink, seen) }
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = 1
@@ -386,7 +387,9 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
     ctx.fillStyle = ink
     ctx.strokeText(p.name, x, y + text / 2 + 2)
     ctx.fillText(p.name, x, y + text / 2 + 2)
+    const idle = badges.length ? idleLines(world as GameWorld, p.group, badges.map(l => l[0]), time) : null
     badges.forEach(([letter, colour], i) => {
+      ctx.globalAlpha = idle!.has(letter) ? 0.3 : 1
       ctx.fillStyle = colour
       ctx.beginPath()
       ctx.roundRect(x + i * tag, y + text + 4, 15, 15, 4)
@@ -397,6 +400,7 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
       ctx.fillText(letter, x + i * tag + 7.5, y + text + 12)
       ctx.textAlign = 'left'
     })
+    ctx.globalAlpha = 1
   }
 }
 
@@ -438,6 +442,7 @@ function settle() {
   run = play(world, moves)
   riding = walking = choice = null
   choosingWalk = false
+  only = null
   listed = 6
   if (run) {
     time = run.time
@@ -462,6 +467,7 @@ function board(to: number) {
   riding = { trip: choice!.trip, from: choice!.stop, to }
   choice = null
   moves.push({ kind: 'ride', ...riding })
+  $('say').textContent = ''
   save() // the ride is certain now, so a reload lands you at its end
   setPlaying(true)
 }
@@ -559,10 +565,10 @@ function showBoard() {
     title = groupName(here!)
     const done = run.visited.size === total
     const took = run.boarded === null ? 0 : run.time - run.boarded
-    const trains = done ? [] : catchable(world, run, listed + 1)
+    const trains = done ? [] : catchable(world, run, listed + 1, only === null ? undefined : trip => trips[trip].letter === only)
     note = done
       ? `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : 'The record is 21h 14m.'}`
-      : trains.length ? 'You are here and the clock is paused. Pick a train:' : 'No more trains in this recording. Undo to try another way.'
+      : trains.length ? `You are here and the clock is paused. ${only ? `Showing only the ${only}:` : 'Pick a train, or tap a line to see only its trains:'}` : only ? `No more ${only} trains here in this recording.` : 'No more trains in this recording. Undo to try another way.'
     rows = trains.slice(0, listed).map(d => {
       const t = trips[d.trip], n = newStations(world, run!, d.trip, d.stop, t.stops.length - 1).size
       return row([badge(t), label(lastStop(t), `up to ${n} new${run!.boarded === null ? '' : d.trip === run!.lastTrip ? ', stay on this train' : `, ${changeText(timeToPlatform(world, run!, t.stops[d.stop].station))}`}`), make('time', clockText(d.depart))], () => { choice = d; showBoard(); panel.scrollTop = 0 })
@@ -586,7 +592,22 @@ function showBoard() {
   $('name').textContent = title
   $('note').textContent = note
   $('next').replaceChildren(...rows)
-  $('lines').replaceChildren(...(riding || walking || choice || choosingWalk ? [] : places.find(p => p.group === picked)!.lines).map(([letter, colour]) => badge({ letter, colour, stops: [] })))
+  const lines = riding || walking || choice || choosingWalk ? [] : places.find(p => p.group === picked)!.lines
+  const idle = lines.length ? idleLines(world as GameWorld, picked!, lines.map(l => l[0]), time) : new Map<string, number | null>()
+  $('lines').replaceChildren(...lines.map(([letter, colour]) => {
+    const b = badge({ letter, colour, stops: [] })
+    b.classList.toggle('off', idle.has(letter) && only !== letter)
+    if (!run || picked !== here || lines.length < 2) return b
+    const pick = make('button')
+    pick.append(b)
+    pick.ariaLabel = `Only ${letter} trains`
+    pick.ariaPressed = String(only === letter)
+    pick.onclick = () => { only = only === letter ? null : letter; listed = 6; showBoard() }
+    return pick
+  }))
+  $('idle').textContent = idle.size > 3 ? `Faded lines aren't stopping here now.${run && picked === here ? ' Tap one to see when they do.' : ''}` : idle.size
+    ? `Not stopping here now: ${[...idle].map(([letter, next]) => `${letter} (${next === null ? 'no more in this recording' : `next ${clockText(next)}`})`).join(', ')}.`
+    : ''
   // While a train moves this runs twice a second. Keep the same buttons, or a tap that lands
   // just as they are replaced does nothing.
   while (actions.children.length > buttons.length) actions.lastChild!.remove()
@@ -756,7 +777,10 @@ async function openDay(day: Day) {
   date = day.date
   total = official - day.closed.length
   $<HTMLSelectElement>('pick').value = date
-  $('say').textContent = day.closed.length ? `Closed all day: ${day.closed.join(', ')}. You need the other ${total}.` : ''
+  $('say').textContent = [
+    day.closed.length ? `Closed all day: ${day.closed.join(', ')}. You need the other ${total}.` : '',
+    ...(day.gaps ?? []).map(g => `The recording is missing the ${g.lines[0] === '1' ? '1 to 7' : [...g.lines].join(', ')} trains from ${clockText(g.from)} to ${clockText(g.to)}.`),
+  ].join(' ').trim()
 
   // Which lines really stop at each place: at least 20 times over the two days, so an odd detour doesn't count.
   const calls = new Map<number, Map<string, number>>()
@@ -863,7 +887,7 @@ async function start() {
   $('pick').replaceChildren(...[...days].reverse().map(d => {
     const o = document.createElement('option')
     o.value = d.date
-    o.textContent = dayName(d.date)
+    o.textContent = dayName(d.date) + (d.gaps?.length ? ' (gap)' : '')
     return o
   }))
   $('day').textContent = ''
@@ -871,7 +895,7 @@ async function start() {
   let kept: { date: string; moves: Move[] } | null = null
   try { kept = JSON.parse(localStorage.getItem(SAVE) ?? 'null') } catch { /* nothing usable was saved */ }
   const keptDay = days.find(d => d.date === kept?.date)
-  try { await openDay(keptDay ?? days[days.length - 1]) }
+  try { await openDay(keptDay ?? days.findLast(d => !d.gaps?.length) ?? days[days.length - 1]) }
   catch (err) {
     if (home !== SITE) throw err
     // The connection dropped partway, so start again with the copy inside the app.
@@ -892,8 +916,10 @@ async function start() {
   midY = (top + bottom) / 2
   try {
     if (kept && keptDay) {
-      play(world, kept.moves) // throws if the saved run no longer fits
-      moves = kept.moves
+      moves = fitting(world, realign(world, kept.moves))
+      if (moves.length < Math.min(2, kept.moves.length)) throw new Error('None of the run fits')
+      const lost = kept.moves.length - moves.length
+      $('say').textContent = !lost ? '' : `The train data was corrected, so your last ${lost === 1 ? 'move was' : `${lost} moves were`} undone.`
       scale = Math.max(scale, 0.045)
       setSpeed(300)
       settle()

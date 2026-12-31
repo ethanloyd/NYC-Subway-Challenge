@@ -46,3 +46,18 @@ it('shows clock times', () => {
   expect(clockText(17 * 3600 + 41 * 60)).toBe('5:41 PM')
   expect(clockText(25 * 3600)).toBe('1:00 AM')
 })
+
+describe('trains that leave their first station early', () => {
+  it('keeps the first stop, using when the train was last seen there', () => {
+    // From December 28, 2026: a 7 at Flushing, planned to leave at 1:17:00 but gone by 1:16:27.
+    const stops = cleanTrip([
+      { station: 0, arrive: null, depart: 4620, seen: 4587 },
+      { station: 1, arrive: 4605, depart: 4625, seen: 4773 },
+      { station: 2, arrive: 4868, depart: 4888, seen: 4884 },
+      { station: 3, arrive: 4960, depart: 4980, seen: 4983 },
+    ])
+    expect(stops.map(s => s.station)).toEqual([0, 1, 2, 3])
+    expect(stops[0].depart).toBe(4587)
+    expect(stops[1].arrive).toBe(4753)
+  })
+})

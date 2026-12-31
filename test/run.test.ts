@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDepartures, catchable, lead, leadText, lengthText, newStations, play, type Move, type World } from '../src/run.ts'
+import { buildDepartures, catchable, fitting, idleLines, lead, leadText, lengthText, newStations, play, realign, type Move, type World } from '../src/run.ts'
 
 // A tiny subway. Stations 0-1-2-3 on a line, and 4 is joined to 2 by a passage.
 // 5 is on Staten Island. 3 and 6 are two halves of one official station.
@@ -84,4 +84,30 @@ describe('record pace', () => {
     expect(leadText(lead(118, 472, 18720, 72000))).toBe('12m behind')
   })
   it('calls a gap of less than one station level', () => expect(leadText(-179)).toBe('Level with'))
+})
+
+describe('idle lines', () => {
+  const letters = ['A', 'B', 'C']
+  const later = [{ letter: 'A', ...trip([0, 100], [1, 200]) }, { letter: 'B', ...trip([0, 5000], [1, 5100]) }]
+  const w = { ...world, trips: later, departures: buildDepartures(later, stations) }
+  it('names lines with no train within the hour, and when they return', () => {
+    expect([...idleLines(w, 0, letters, 0)]).toEqual([['B', 5020], ['C', null]])
+    expect([...idleLines(w, 0, letters, 130)]).toEqual([['A', null], ['B', 5020], ['C', null]])
+    expect([...idleLines(w, 0, ['B'], 1500)]).toEqual([])
+  })
+})
+
+describe('saved runs after a data fix', () => {
+  // Trip 0 got its first stop back, so every place in it moved along by one.
+  const fixed = [trip([5, 0], [0, 100], [1, 200], [2, 300], [3, 400]), ...trips.slice(1)]
+  const w = { ...world, trips: fixed, departures: buildDepartures(fixed, stations) }
+  it('slides a ride to where the player was standing', () => {
+    const moves = realign(w, [start, ride(0, 0, 2)])
+    expect(moves).toEqual([start, ride(0, 1, 3)])
+    expect(play(w, moves)!.station).toBe(2)
+  })
+  it('leaves other rides alone', () => expect(realign(world, [start, ride(1, 0, 1)])).toEqual([start, ride(1, 0, 1)]))
+  it('keeps the part of a run that still fits', () => {
+    expect(fitting(world, [start, ride(0, 0, 2), ride(2, 0, 1)])).toEqual([start, ride(0, 0, 2)])
+  })
 })

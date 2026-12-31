@@ -115,7 +115,7 @@ function tripsOn(d: string): [string, number[]][] {
     if (station === undefined) continue // track points that aren't passenger stations
     const time = (v: string) => (v ? +v - midnight : null)
     if (!raw.has(s.trip_uid)) raw.set(s.trip_uid, [])
-    raw.get(s.trip_uid)!.push({ station, arrive: time(s.arrival_time), depart: time(s.departure_time) })
+    raw.get(s.trip_uid)!.push({ station, arrive: time(s.arrival_time), depart: time(s.departure_time), seen: time(s.last_observed) })
   }
   const out: [string, number[]][] = []
   for (const [id, stops] of raw) {
@@ -156,12 +156,24 @@ function nightBefore(d: string): [string, number[]][] {
   })
 }
 
+/** Hours when a whole family of lines has no new trains. The MTA sends each family as one feed, so an hour
+ *  of silence nearly always means the recording stopped, not the subway. Runs from 2 AM last about a day. */
+function gapsIn(d: string): { lines: string; from: number; to: number }[] {
+  const began = (rows: [string, number[]][], lines: string) => rows.filter(([r]) => lines.includes(r[0])).map(([, f]) => f[1] + f[2])
+  const day = midnightOf(addDays(d, 1)) - midnightOf(d), end = 26 * 3600
+  return ['1234567', 'ACE', 'BDFM', 'NQRW'].flatMap(lines => {
+    const starts = [...began(nightBefore(d), lines), ...began(days.get(d)!, lines), ...began(days.get(addDays(d, 1))!, lines).map(t => t + day), 0, end]
+      .filter(t => t >= 0 && t <= end).sort((a, b) => a - b)
+    return starts.slice(1).flatMap((to, i) => (to - starts[i] >= 3600 ? [{ lines, from: starts[i], to }] : []))
+  })
+}
+
 // Some stations close for building work, so a day may not have all 472. Check which ones trains really used.
 const playable = [...days.keys()].filter(d => days.has(addDays(d, -1)) && days.has(addDays(d, 1))).slice(-wanted).map(d => {
   const open = new Set<number>()
   for (const [, f] of [...nightBefore(d), ...days.get(d)!, ...days.get(addDays(d, 1))!]) for (let i = 0; i < f.length; i += 3) open.add(credit[f[i]])
   const closed = [...new Set(credit)].filter(c => c && !open.has(c)).map(c => parents[credit.indexOf(c)].stop_name)
-  return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed }
+  return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed, gaps: gapsIn(d) }
 })
 if (!playable.length) throw new Error('No playable days, so nothing was written')
 
@@ -238,5 +250,5 @@ for (const f of readdirSync('public/data')) if (/^(trips|night)-/.test(f)) rmSyn
 for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, days.get(d)!)
 for (const { date } of playable) save(`night-${date}`, nightBefore(date))
 
-for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none')
+for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none', p.gaps.length ? `gaps: ${JSON.stringify(p.gaps)}` : '')
 console.log({ tripsRepaired: fixed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })
