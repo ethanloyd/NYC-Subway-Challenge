@@ -88,6 +88,7 @@ for (const t of csv(`${mapDir}/transfers.txt`)) {
 
 // The official station number, or 0 for Staten Island, which isn't part of the challenge.
 const official = new Map(csv(`${cache}/stations.csv`).map(s => [s.gtfs_stop_id, s.division === 'SIR' ? 0 : +s.station_id]))
+const borough = new Map(csv(`${cache}/stations.csv`).map(s => [s.gtfs_stop_id, s.borough]))
 const credit = parents.map(s => {
   const n = official.get(s.stop_id)
   if (n === undefined) throw new Error(`${s.stop_id} is not in the MTA station list`)
@@ -242,7 +243,7 @@ const strip = (rows: [string, number[]][]) => rows.map(([route, f]) => [route, f
 mkdirSync('public/data', { recursive: true })
 const save = (name: string, rows: unknown[]) =>
   writeFileSync(`public/data/${name}.json`, `[\n${rows.map(r => JSON.stringify(r)).join(',\n')}\n]\n`)
-save('stations', parents.map((s, i) => [s.stop_name, ...xy[i], root(i), credit[i]]).slice(0, size))
+save('stations', parents.map((s, i) => [s.stop_name, ...xy[i], root(i), credit[i], borough.get(s.stop_id)]).slice(0, size))
 save('changes', changes.filter(([a, b]) => inGame(a) && inGame(b)))
 save('tracks', tracks.filter(([a, b]) => inGame(a) && inGame(b)))
 // Walks were worked out ahead of time by tools/prepare-walks.py. Swap MTA station ids for our row numbers.

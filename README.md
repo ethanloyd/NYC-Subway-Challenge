@@ -30,6 +30,8 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `src/clean.ts` repairs mistakes in the recordings
 - `src/replay.ts` works out where each train is
 - `src/run.ts` holds the rules of a run: boarding, changing trains, counting stations
+- `src/challenges.ts` lists the challenges, and `src/records.ts` the past records
+- `src/recap.ts` works out where the time went in a run, and `src/picture.ts` draws the picture to share
 - `src/main.ts` draws the map and handles taps
 
 Train times: subwaydata.nyc. Station positions, tracks and change times: MTA static timetable. Official station numbers: data.ny.gov. City shorelines: NYC City Planning, from github.com/dwillis/nyc-maps. Land outside the city: GSHHG and US Census county shapes. Streets: OpenStreetMap contributors (ODbL), via Overture Maps.

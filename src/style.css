@@ -25,8 +25,8 @@ header p:empty { display: none }
 #pace .mark { height: 11px; margin: 0 3px 0 2px; vertical-align: -1px }
 #count #pace b { font-size: inherit; font-weight: 700 }
 #say { max-width: 260px; font-size: 14px }
-#pick { margin: 4px 0 0 -4px; max-width: 100%; background: var(--card); color: var(--ink); border: 1px solid var(--edge); pointer-events: auto }
-.running #pick { display: none }
+.choose { display: block; margin: 4px 0 0 -4px; max-width: 100%; background: var(--card); color: var(--ink); border: 1px solid var(--edge); pointer-events: auto }
+.running .choose { display: none }
 button, select { font: inherit; font-weight: 600; min-height: 44px; border-radius: 8px; cursor: pointer }
 :focus-visible { outline: 3px solid #2b7de9; outline-offset: 2px }
 #zoom { grid-area: 1 / 1; align-self: start; justify-self: end; display: grid; gap: 8px; padding: calc(16px + var(--top)) calc(16px + var(--right)) 16px 16px }
@@ -34,19 +34,35 @@ button, select { font: inherit; font-weight: 600; min-height: 44px; border-radiu
 #rank svg { display: block; width: 24px; height: 24px; margin: 0 auto; fill: currentColor }
 #place:empty { display: none }
 #zoom { justify-items: end }
-#zoom button, #close, #ranks-close { width: 44px; font-size: 22px; line-height: 1; background: var(--card); color: var(--ink); border: 1px solid var(--edge) }
+#zoom button, #close, #ranks-close, .close { width: 44px; font-size: 22px; line-height: 1; background: var(--card); color: var(--ink); border: 1px solid var(--edge) }
 #board { grid-area: 1 / 1; align-self: end; justify-self: start; position: relative; width: min(380px, 100% - 32px); margin: 16px; padding: 16px; max-height: 60%; overflow-y: auto; background: var(--card); border: 1px solid var(--edge); border-radius: 12px }
-#ranks { width: min(460px, 100% - 32px); max-height: calc(100% - 32px); padding: 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); color: var(--ink) }
-#ranks::backdrop { background: rgb(0 0 0 / 0.5) }
-#ranks p { margin: 6px 0 10px; font-size: 14px; color: var(--soft) }
+dialog { width: min(460px, 100% - 32px); max-height: calc(100% - 32px); padding: 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); color: var(--ink) }
+dialog::backdrop { background: rgb(0 0 0 / 0.5) }
+dialog p { margin: 6px 0 10px; font-size: 14px; color: var(--soft) }
 #ranks #ranks-note { margin-right: 48px; font-size: 16px; color: var(--ink) }
-#ranks a { color: inherit }
+dialog a { color: inherit }
 .rung { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 5px 8px; font-variant-numeric: tabular-nums }
 .rung small { display: block; font-size: 13px; color: var(--soft) }
 .rung > b, .rung time { font-weight: 700 }
 .rung.you { background: #ffd400; color: #16181d; border-radius: 8px }
 .rung.you small { color: inherit }
-#close, #ranks-close { position: absolute; top: 10px; right: 10px }
+#close, #ranks-close, .close { position: absolute; top: 10px; right: 10px }
+h3 { margin: 18px 0 4px; font-size: 17px }
+dialog .main, dialog .other { display: block; width: 100%; border: 0; background: var(--ink); color: var(--bg) }
+dialog .other { margin-top: 8px; background: none; color: var(--ink); border: 1px solid var(--edge) }
+#picture { display: block; width: 100%; max-height: 56vh; object-fit: contain; margin: 10px 0; border-radius: 8px }
+#recap-detail { margin-right: 48px }
+#recap-say:empty { display: none }
+#split { list-style: none; margin: 0; padding: 0 }
+#split li, #lost li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 36px; padding: 5px 0; font-variant-numeric: tabular-nums }
+#lost li { grid-template-columns: minmax(0, 1fr) auto }
+#split i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--edge) }
+#split time, #lost time { font-weight: 700 }
+#guide h2 { font-size: 24px }
+#guide > p { font-size: 16px; color: var(--ink) }
+#guide li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: center; min-height: 60px; padding: 8px 0 }
+#guide li > b { display: grid; place-items: center; height: 30px; border-radius: 50%; background: var(--ink); color: var(--bg) }
+#guide .gain { padding: 1px 6px; border-radius: 5px }
 h2 { margin: 0 48px 0 0; font-size: 21px; line-height: 1.2 }
 #board p { margin: 4px 48px 8px 0; color: var(--soft); font-size: 15px }
 #lines { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 }
@@ -96,6 +112,7 @@ footer a { color: #fff }
   #timeline { grid-column: 1 / -1; grid-row: 1 }
   .minor { display: none }
 }
+@media (max-width: 360px) { footer > label { font-size: 0; gap: 0 } }
 @media (max-width: 440px) { .running footer > label { font-size: 0; gap: 0 } }
 @media (max-height: 480px) and (min-width: 600px) {
   /* A phone on its side: the panel goes beside the clock and counter instead of over them. */

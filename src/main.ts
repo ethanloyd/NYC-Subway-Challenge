@@ -2,12 +2,15 @@ import { LADDER, ordinal, placeOf, RECORD } from './records.ts'
 import '@fontsource/archivo/latin-400.css'
 import '@fontsource/archivo/latin-600.css'
 import '@fontsource/archivo/latin-800.css'
+import { beats, CHALLENGES, type Challenge } from './challenges.ts'
 import type { Stop } from './clean.ts'
+import { paintPicture } from './picture.ts'
+import { recap, type Loss } from './recap.ts'
 import { clockText, whereIs } from './replay.ts'
-import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign } from './run.ts'
+import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign, deadline, DEFAULT_RULES, type Rules } from './run.ts'
 
 type XY = [number, number]
-interface Station { name: string; x: number; y: number; group: number; credit: number }
+interface Station { name: string; x: number; y: number; group: number; credit: number; borough?: string }
 interface Trip { letter: string; colour: string; stops: Stop[] }
 interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[]; gaps?: { lines: string; from: number; to: number }[] }
 interface Track { colours: string[]; pts: XY[]; dist: number[] }
@@ -15,6 +18,7 @@ interface Track { colours: string[]; pts: XY[]; dist: number[] }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('map')
 const ctx = canvas.getContext('2d')!
+const MORNING = 9 * 3600
 const START = 2 * 3600 // 2 AM, about when recent record attempts set off from the Rockaways
 const MIDNIGHT = 24 * 3600 // the latest a run can start; the recording goes on into the next day
 const SAVE = 'subway-run', BEST = 'subway-best'
@@ -34,9 +38,11 @@ const load = async (name: string, fresh = false) => {
 }
 
 // ---- state ----
-let stations: Station[] = [], trips: Trip[] = [], endOfDay = 86400, official = 472, total = 472, date = ''
+let stations: Station[] = [], trips: Trip[] = [], endOfDay = 86400, total = 472, date = ''
 let days: Day[] = [], routes: Record<string, [string, string]> = {}
 let world: World
+let challenge: Challenge = CHALLENGES[0], rules: Rules = DEFAULT_RULES, open = new Set<number>() // open: stations with trains that day
+let top: number | null = null // your best result in this challenge
 type GameWorld = World & { trips: Trip[] }
 const tracks = new Map<string, Track>()
 const linePaths = new Map<string, Path2D>()
@@ -106,22 +112,29 @@ function draw() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   if (walking) drawWalker()
   $('clock').textContent = clockText(time)
-  $('day').textContent = run ? `${lengthText(elapsed())} / ${lengthText(RECORD)} record` : ''
+  $('day').textContent = !run ? '' : lengthText(elapsed()) + (challenge.limit ? ` / ${lengthText(challenge.limit)}` : challenge.id === 'full' ? ` / ${lengthText(RECORD)} record` : '')
   if (run) showPace(seen.size)
   showPlace(seen.size)
   $('count').hidden = !run
   $('done').textContent = String(seen.size)
   $('total').textContent = String(total)
-  $<HTMLProgressElement>('share').value = seen.size
-  $<HTMLProgressElement>('share').max = total
+  $('of').hidden = !!challenge.limit
+  const bar = $<HTMLProgressElement>('share')
+  bar.max = challenge.limit ?? total
+  bar.value = challenge.limit ? elapsed() : seen.size
 }
 
 /** How you're doing against the record. The mark on the bar is where a steady record run would be by now. */
 function showPace(done: number) {
-  const spent = elapsed(), pace = $('pace')
-  $('mark').style.left = `${Math.min(1, spent / RECORD) * 100}%`
-  let words: string, against = ''
+  const spent = elapsed(), pace = $('pace'), full = challenge.id === 'full', target = full ? RECORD : challenge.limit ? null : top
+  $('mark').hidden = target === null
+  if (target) $('mark').style.left = `${Math.min(1, spent / target) * 100}%`
+  let words = '', against = ''
   if (!spent) words = 'Starts with your first train'
+  else if (challenge.limit) words = (spent < challenge.limit ? `${lengthText(Math.ceil((challenge.limit - spent) / 60) * 60)} left` : 'Time\'s up') + (top === null ? '' : `, your best is ${top}`)
+  else if (done === total && !full) words = top !== null && spent > top ? `Your best is ${lengthText(top)}` : 'Your best yet!'
+  else if (target === null) words = 'Your first try at this one'
+  else if (!full) [words, against] = spent >= target ? [`${lengthText(spent - target)} over your best`, ''] : [leadText(lead(done, total, spent, target)), 'your best pace']
   else if (done === total) words = spent < RECORD ? `Record beaten by ${lengthText(RECORD - spent)}!` : `${lengthText(spent - RECORD)} over the record`
   else if (spent >= RECORD) words = `${lengthText(spent - RECORD)} past the record`
   else [words, against] = [leadText(lead(done, total, spent, RECORD)), 'record pace']
@@ -134,12 +147,13 @@ function showPace(done: number) {
 /** Your finishing time, or what it will be if you keep this pace. null until there's enough to go on. */
 function forecast(done: number): number | null {
   const spent = elapsed()
-  if (!run || !done || (done < total && spent < WARMUP)) return null
+  if (challenge.id !== 'full' || !run || !done || (done < total && spent < WARMUP)) return null
   return (spent / done) * total
 }
 
-/** Your quickest finished run on this device. */
-const best = () => { try { return +(localStorage.getItem(BEST) ?? 0) || null } catch { return null } }
+/** Your best result on this device: seconds, or stations if the challenge has a time limit. */
+const bestKey = (c: Challenge) => (c.id === 'full' ? BEST : `${BEST}-${c.id}`)
+const best = (c = challenge) => { try { return +(localStorage.getItem(bestKey(c)) ?? 0) || null } catch { return null } }
 
 function showPlace(done: number) {
   const pace = forecast(done), text = pace === null ? '' : ordinal(placeOf(pace))
@@ -147,6 +161,18 @@ function showPlace(done: number) {
 }
 
 function showLadder() {
+  const full = challenge.id === 'full'
+  $('ranks-title').textContent = full ? 'Leaderboard' : 'Your best results'
+  $('ranks-about').hidden = !full
+  if (!full) {
+    $('ranks-note').textContent = 'Kept on this device.'
+    $('ladder').replaceChildren(...CHALLENGES.map(c => {
+      const li = make('li', '', c === challenge ? 'rung you' : 'rung'), got = best(c)
+      li.append(make('b'), label(c.name), make('time', got === null ? 'Not yet' : c.limit ? `${got} stations` : lengthText(got)))
+      return li
+    }))
+    return $<HTMLDialogElement>('ranks').showModal()
+  }
   const done = visitedNow().size, pace = forecast(done), finished = run !== null && done === total, top = best()
   type Rung = { who: string; detail: string; seconds: number; you?: boolean }
   const rungs: Rung[] = LADDER.map(r => ({ who: r.who, detail: `${r.year}: ${lengthText(r.seconds)} for ${r.stations} stations`, seconds: r.scaled }))
@@ -169,8 +195,173 @@ function showLadder() {
   $('ladder').querySelector('.you')?.scrollIntoView({ block: 'nearest' })
 }
 $('rank').onclick = showLadder
-$('ranks-close').onclick = () => $<HTMLDialogElement>('ranks').close()
-$('ranks').onclick = e => { if (e.target === $('ranks')) $<HTMLDialogElement>('ranks').close() } // a tap outside the box
+const boxes = [...document.querySelectorAll('dialog')]
+for (const box of boxes) {
+  box.querySelector<HTMLElement>('[id$=-close]')!.onclick = () => box.close()
+  box.onclick = e => { if (e.target === box) box.close() } // a tap outside the box
+}
+
+// ---- the challenges ----
+/** Work out which stations count today. */
+function setRules() {
+  const goal = new Set(stations.filter(s => open.has(s.credit) && (!challenge.borough || s.borough === challenge.borough)).map(s => s.credit))
+  total = goal.size
+  rules = { goal: challenge.borough ? goal : null, limit: challenge.limit ?? null }
+  top = best()
+  $<HTMLSelectElement>('what').value = challenge.id
+  const shut = [...new Set(stations.filter(s => s.credit && !open.has(s.credit) && (!challenge.borough || s.borough === challenge.borough)).map(s => s.name))]
+  $('say').textContent = [
+    shut.length ? `Closed all day: ${shut.join(', ')}.${challenge.limit ? '' : ` You need the other ${total}.`}` : '',
+    ...(days.find(d => d.date === date)!.gaps ?? []).map(g => `The recording is missing the ${g.lines[0] === '1' ? '1 to 7' : [...g.lines].join(', ')} trains from ${clockText(g.from)} to ${clockText(g.to)}.`),
+  ].join(' ').trim()
+}
+
+/** Record attempts start at 2 AM. The short challenges are better in the morning, with more trains. */
+const startTime = () => (challenge.id === 'full' ? START : MORNING)
+
+/** Fit these stations on the screen. */
+function show(list: Station[]) {
+  const xs = list.map(s => s.x), ys = list.map(s => s.y)
+  const [left, right, up, down] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  scale = Math.min((width - 40) / (right - left), (height - 40) / (down - up))
+  midX = (left + right) / 2
+  midY = (up + down) / 2
+}
+
+function choose(c: Challenge) {
+  challenge = c
+  picked = null
+  setRules()
+  moveTo(startTime())
+  overKey = ''
+  show(stations.filter(s => !c.borough || s.borough === c.borough))
+  showBoard()
+}
+$<HTMLSelectElement>('what').onchange = e => choose(CHALLENGES.find(c => c.id === (e.target as HTMLSelectElement).value)!)
+
+/** Is this run finished? */
+const isOver = () => run !== null && run.boarded !== null && (challenge.limit ? run.time >= deadline(run) : run.visited.size === total)
+
+// ---- the recap ----
+const nameOf = (station: number) => stations[station].name
+function lossText({ kind, from, to, trip }: Loss): string {
+  if (kind === 'wait') return `Changing and waiting for the ${trips[trip!].letter} at ${nameOf(from)}`
+  if (kind === 'walk') return `Walking from ${nameOf(from)} to ${nameOf(to)}`
+  return `The ${trips[trip!].letter} from ${nameOf(from)} to ${nameOf(to)}, past stations you had`
+}
+
+let picture: File | null = null
+async function showRecap() {
+  const past = recap(world, moves, rules)
+  if (!past) return
+  const { state } = past, spent = state.time - state.boarded!, count = state.visited.size
+  const whole = !challenge.limit && count === total
+  const headline = `${whole ? `All ${count}` : count} ${count === 1 ? 'station' : 'stations'} in ${lengthText(spent)}`
+  const parts: [string, number, string][] = [['New stations', past.collecting, '#ffd400'], ['Repeats', past.repeats, '#ff8a3c'], ['Waiting', past.waiting, '#8fb8ff'], ['Walking', past.walking, '#8bd48b']]
+  const detail = `${past.trains} ${past.trains === 1 ? 'train' : 'trains'}, from ${nameOf(moves[0].kind === 'start' ? moves[0].station : 0)} to ${nameOf(state.station)}`
+  $('recap-title').textContent = headline
+  $('recap-detail').textContent = `${challenge.name}. ${detail}.`
+  $('recap-say').textContent = ''
+  const line = (parts: HTMLElement[], seconds: number) => { const li = make('li'); li.append(...parts, make('time', lengthText(seconds))); return li }
+  $('split').replaceChildren(...parts.map(([name, seconds, colour]) => {
+    const i = make('i')
+    i.style.background = colour
+    return line([i, make('span', name === 'Repeats' ? 'Riding past stations you had' : name === 'New stations' ? 'Riding to new stations' : name === 'Waiting' ? 'Changing and waiting' : name)], seconds)
+  }))
+  $('lost-title').hidden = !past.losses.length
+  $('lost').replaceChildren(...past.losses.slice(0, 5).map(l => line([make('span', lossText(l))], l.seconds)))
+
+  // The route, piece by piece, stopping where the run stopped.
+  const legs: { colour: string | null; points: XY[] }[] = []
+  let at = 0
+  for (const m of moves) {
+    if (m.kind === 'start') at = m.station
+    else if (m.kind === 'walk') {
+      const path = world.walks.get(at)!.find(w => w.to === m.to)!.path, points: XY[] = []
+      for (let i = 0; i < path.length; i += 2) points.push([path[i], path[i + 1]])
+      legs.push({ colour: null, points })
+      at = m.to
+    } else if (m.kind === 'ride') {
+      const stops = trips[m.trip].stops, points: XY[] = []
+      for (let i = m.from; i < m.to && stops[i + 1].arrive <= state.time; i++) {
+        const [a, b] = [stops[i].station, stops[i + 1].station], pts = tracks.get(a < b ? `${a},${b}` : `${b},${a}`)!.pts
+        points.push(...(a < b ? pts : [...pts].reverse()))
+      }
+      if (points.length) legs.push({ colour: trips[m.trip].colour, points })
+      at = stops[m.to].station
+    }
+  }
+  if (!legs.length) legs.push({ colour: null, points: [[stations[state.station].x, stations[state.station].y]] })
+  await document.fonts.ready
+  const c = document.createElement('canvas')
+  paintPicture(c, {
+    headline, detail, challenge: challenge.name, day: new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), parts, legs, lengthText,
+    land: { city: cityLand, other: otherLand, lines: linePaths },
+    stations: stations.filter(s => !rules.goal || rules.goal.has(s.credit)).map(s => ({ x: s.x, y: s.y, got: state.visited.has(s.credit) })),
+  })
+  const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png'))
+  picture = blob && new File([blob], 'nyc-subway-challenge.png', { type: 'image/png' })
+  const image = $<HTMLImageElement>('picture')
+  URL.revokeObjectURL(image.src)
+  if (picture) image.src = URL.createObjectURL(picture)
+  image.alt = `Map of your route. ${headline}, ${detail}.`
+  $('share-picture').textContent = canShare() ? 'Share picture' : 'Save picture'
+  const box = $<HTMLDialogElement>('recap')
+  if (!box.open) box.showModal()
+  box.scrollTop = 0
+}
+const canShare = () => inApp || (!!picture && !!navigator.canShare?.({ files: [picture] }))
+
+$('share-picture').onclick = async () => {
+  if (!picture) return
+  const text = `${$('recap-title').textContent} on the NYC Subway Challenge`
+  try {
+    if (inApp) {
+      // The apps can't share from the page itself, so save the picture and hand it to the phone.
+      const [{ Share }, { Filesystem, Directory }] = await Promise.all([import('@capacitor/share'), import('@capacitor/filesystem')])
+      const data = await new Promise<string>((done, no) => {
+        const r = new FileReader()
+        r.onload = () => done(String(r.result).split(',')[1])
+        r.onerror = () => no(r.error)
+        r.readAsDataURL(picture!)
+      })
+      const { uri } = await Filesystem.writeFile({ path: picture.name, data, directory: Directory.Cache })
+      await Share.share({ title: 'NYC Subway Challenge', text, files: [uri] })
+    } else if (canShare()) await navigator.share({ files: [picture], text })
+    else {
+      const a = document.createElement('a')
+      a.href = $<HTMLImageElement>('picture').src
+      a.download = picture.name
+      a.click()
+      $('recap-say').textContent = 'Saved to your downloads.'
+    }
+  } catch (err) {
+    // Closing the share sheet also lands here, and that's fine.
+    if (/abort|cancel/i.test(`${(err as Error).name} ${(err as Error).message}`)) return
+    console.error(err)
+    $('recap-say').textContent = 'The picture could not be shared. Take a screenshot instead.'
+  }
+}
+
+// ---- the guide ----
+function showGuide() {
+  $('guide-short').hidden = run !== null
+  $('guide-full').textContent = run ? 'Back to my run' : 'Explore the map first'
+  $<HTMLDialogElement>('guide').showModal()
+}
+$('help').onclick = showGuide
+$('guide').onclose = () => { try { localStorage.setItem('subway-guide', 'seen') } catch { /* private browsing */ } }
+$('guide-full').onclick = () => $<HTMLDialogElement>('guide').close()
+$('guide-short').onclick = () => {
+  $<HTMLDialogElement>('guide').close()
+  choose(CHALLENGES.find(c => c.id === 'hour1')!)
+  // A good first station: the end of one line, so there's only one way to go.
+  const first = stations.find(s => s.name === 'Flushing-Main St') ?? stations[0]
+  picked = first.group
+  scale = 0.045
+  showBoard()
+  keepInView(first, true)
+}
 
 /** Where you are on foot, somewhere along the route. */
 function walkerAt(): { x: number; y: number } {
@@ -392,8 +583,9 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
     outline(dot + ring, '#16181d')
     outline(dot, '#fff')
     p.parts.forEach((s, i) => {
-      if (!seen.has(s.credit)) return
-      ctx.fillStyle = '#ffd400'
+      const extra = rules.goal && !rules.goal.has(s.credit) // doesn't count in this challenge
+      if (!seen.has(s.credit) && !extra) return
+      ctx.fillStyle = extra ? '#a4a9b3' : '#ffd400'
       ctx.beginPath()
       ctx.arc(...spots[i], dot, 0, 7)
       ctx.fill()
@@ -470,7 +662,7 @@ function visitedNow(): Set<number> {
 
 function save() {
   try {
-    if (moves.length) localStorage.setItem(SAVE, JSON.stringify({ date, moves }))
+    if (moves.length) localStorage.setItem(SAVE, JSON.stringify({ date, moves, challenge: challenge.id }))
     else localStorage.removeItem(SAVE)
   } catch { /* private browsing: the run just won't be remembered */ }
 }
@@ -485,7 +677,7 @@ function moveTo(seconds: number) {
 
 /** Go to wherever the list of moves leads. */
 function settle() {
-  run = play(world, moves)
+  run = play(world, moves, rules)
   riding = walking = choice = null
   choosingWalk = false
   only = null
@@ -493,9 +685,12 @@ function settle() {
   if (run) {
     time = run.time
     picked = stations[run.station].group
-    if (run.visited.size === total) {
-      const took = Math.round(run.time - run.boarded!)
-      try { if (took < (best() ?? Infinity)) localStorage.setItem(BEST, String(took)) } catch { /* private browsing */ }
+    if (isOver()) {
+      const score = challenge.limit ? run.visited.size : Math.round(run.time - run.boarded!)
+      if (beats(challenge, score, top)) {
+        top = score
+        try { localStorage.setItem(bestKey(challenge), String(score)) } catch { /* private browsing */ }
+      }
     }
   } else moveTo(Math.min(time, MIDNIGHT))
   document.body.classList.toggle('running', run !== null)
@@ -596,7 +791,7 @@ function showBoard() {
     note = 'Times follow real streets and include getting in and out. A walk doesn\'t collect a station.'
     rows = all.slice(0, listed).map(w => {
       const p = places.find(p => p.group === stations[w.to].group)!
-      const left = new Set(p.parts.filter(s => s.credit && !run!.visited.has(s.credit)).map(s => s.credit)).size
+      const left = new Set(p.parts.filter(s => s.credit && !run!.visited.has(s.credit) && (rules.goal?.has(s.credit) ?? true)).map(s => s.credit)).size
       const mark = make('b', left ? 'New' : '', left ? 'gain' : 'none')
       return row([mark, label(stations[w.to].name, p.lines.map(l => l[0]).join(' ')), make('time', lengthText(w.seconds))], () => walkTo(w))
     })
@@ -606,24 +801,30 @@ function showBoard() {
     const d = choice, t = trips[d.trip]
     title = `${t.letter} toward ${lastStop(t)}`
     note = `Where will you get off? Leaves at ${clockText(d.depart)}. The number is how many new stations you collect.`
-    rows = t.stops.slice(d.stop + 1).map((s, i) => {
+    // With a time limit, show one stop past the end, for riding until time runs out.
+    const end = deadline(run, d.depart), late = t.stops.findIndex((s, i) => i > d.stop && s.arrive > end)
+    rows = t.stops.slice(d.stop + 1, late < 0 ? undefined : late + 1).map((s, i) => {
       const to = d.stop + 1 + i, n = newStations(world, run!, d.trip, d.stop, to).size
-      return row([make('b', `+${n}`, n ? 'gain' : 'none'), label(stations[s.station].name), make('time', clockText(s.arrive))], () => board(to))
+      return row([make('b', `+${n}`, n ? 'gain' : 'none'), label(stations[s.station].name, s.arrive > end ? 'Time runs out on the way' : ''), make('time', clockText(s.arrive))], () => board(to))
     })
     buttons = [['Back to trains', () => { choice = null; showBoard() }]]
   } else if (run && picked === here) {
     title = groupName(here!)
-    const done = run.visited.size === total
+    const done = isOver()
     const took = run.boarded === null ? 0 : run.time - run.boarded
     const trains = done ? [] : catchable(world, run, listed + 1, only === null ? undefined : trip => trips[trip].letter === only)
     note = done
-      ? `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : `That's ${ordinal(placeOf(took))} on the leaderboard.`}`
-      : trains.length ? `You are here and the clock is paused. ${only ? `Showing only the ${only}:` : 'Pick a train, or tap a line to see only its trains:'}` : only ? `No more ${only} trains here in this recording.` : 'No more trains in this recording. Undo to try another way.'
+      ? challenge.limit ? `Time's up! You got ${run.visited.size} stations. ${run.visited.size === top ? 'That\'s your best so far.' : `Your best is ${top}.`}`
+      : challenge.borough ? `All ${total} stations in ${lengthText(took)}. ${Math.round(took) === top ? 'That\'s your best so far.' : `Your best is ${lengthText(top!)}.`}`
+      : `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : `That's ${ordinal(placeOf(took))} on the leaderboard.`}`
+      : trains.length ? `You are here and the clock is paused. ${only ? `Showing only the ${only}:` : 'Pick a train, or tap a line to see only its trains:'}` : only ? `No more ${only} trains here in this recording.` : challenge.limit ? 'No more trains leave before time runs out.' : 'No more trains in this recording. Undo to try another way.'
     rows = trains.slice(0, listed).map(d => {
       const t = trips[d.trip], n = newStations(world, run!, d.trip, d.stop, t.stops.length - 1).size
       return row([badge(t), label(lastStop(t), `up to ${n} new${run!.boarded === null ? '' : d.trip === run!.lastTrip ? ', stay on this train' : `, ${changeText(timeToPlatform(world, run!, t.stops[d.stop].station))}`}`), make('time', clockText(d.depart))], () => { choice = d; showBoard(); panel.scrollTop = 0 })
     })
     if (trains.length > listed) buttons = [['Later trains', () => { listed += 6; showBoard() }]]
+    if (done) buttons = [['See your recap', showRecap]]
+    if (!done && challenge.limit && !trains.length && only === null) buttons.push(['Finish', () => { moves.push({ kind: 'finish' }); settle() }])
     if (!done && run.boarded !== null && world.walks.get(run.station)?.length) {
       buttons.push(['Walk', () => { choosingWalk = true; listed = 6; showBoard(); panel.scrollTop = 0 }])
     }
@@ -788,9 +989,10 @@ $('end').onclick = () => {
   }
   sure = 0
   $('end').textContent = 'End run'
+  void showRecap() // reads the moves before they go
   moves = []
   picked = null
-  time = START
+  time = startTime()
   setSpeed(60)
   settle()
 }
@@ -824,12 +1026,9 @@ async function openDay(day: Day) {
   trips = [...unpack(today, 0), ...unpack(tomorrow, day.nextMidnight - day.midnight), ...unpack(night, 0)]
   world = { ...world, trips, departures: buildDepartures(trips, stations) }
   date = day.date
-  total = official - day.closed.length
   $<HTMLSelectElement>('pick').value = date
-  $('say').textContent = [
-    day.closed.length ? `Closed all day: ${day.closed.join(', ')}. You need the other ${total}.` : '',
-    ...(day.gaps ?? []).map(g => `The recording is missing the ${g.lines[0] === '1' ? '1 to 7' : [...g.lines].join(', ')} trains from ${clockText(g.from)} to ${clockText(g.to)}.`),
-  ].join(' ').trim()
+  open = new Set(trips.flatMap(t => t.stops.map(s => stations[s.station].credit)))
+  setRules()
 
   // Which lines really stop at each place: at least 20 times over the two days, so an odd detour doesn't count.
   const calls = new Map<number, Map<string, number>>()
@@ -880,10 +1079,9 @@ async function start() {
     files = await loadAll()
   }
   const [info, st, ch, tr, land, onFoot] = files
-  official = info[0].total
   routes = info[0].routes
   days = info[0].days
-  stations = st.map(([name, x, y, group, credit]: [string, number, number, number, number]) => ({ name, x, y, group, credit }))
+  stations = st.map(([name, x, y, group, credit, borough]: [string, number, number, number, number, string?]) => ({ name, x, y, group, credit, borough }))
   world = {
     trips, stations,
     departures: new Map(),
@@ -933,6 +1131,12 @@ async function start() {
       boroughs.push({ name, x: sx / (6 * area), y: sy / (6 * area) }) // the balance point of the shape
     }
   }
+  $('what').replaceChildren(...CHALLENGES.filter(c => !c.borough || stations.some(s => s.borough === c.borough)).map(c => {
+    const o = document.createElement('option')
+    o.value = c.id
+    o.textContent = c.name
+    return o
+  }))
   $('pick').replaceChildren(...[...days].reverse().map(d => {
     const o = document.createElement('option')
     o.value = d.date
@@ -941,8 +1145,9 @@ async function start() {
   }))
   $('day').textContent = ''
 
-  let kept: { date: string; moves: Move[] } | null = null
+  let kept: { date: string; moves: Move[]; challenge?: string } | null = null
   try { kept = JSON.parse(localStorage.getItem(SAVE) ?? 'null') } catch { /* nothing usable was saved */ }
+  challenge = CHALLENGES.find(c => c.id === kept?.challenge) ?? challenge
   const keptDay = days.find(d => d.date === kept?.date)
   try { await openDay(keptDay ?? days.findLast(d => !d.gaps?.length) ?? days[days.length - 1]) }
   catch (err) {
@@ -956,14 +1161,10 @@ async function start() {
   watchSize.observe(canvas)
   width = canvas.clientWidth
   height = canvas.clientHeight
-  const xs = stations.map(s => s.x), ys = stations.map(s => s.y)
-  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-  scale = Math.min((width - 40) / (right - left), (height - 40) / (bottom - top))
-  midX = (left + right) / 2
-  midY = (top + bottom) / 2
+  show(stations)
   try {
     if (kept && keptDay) {
-      moves = fitting(world, realign(world, kept.moves))
+      moves = fitting(world, realign(world, kept.moves), rules)
       if (moves.length < Math.min(2, kept.moves.length)) throw new Error('None of the run fits')
       const lost = kept.moves.length - moves.length
       $('say').textContent = !lost ? '' : `The train data was corrected, so your last ${lost === 1 ? 'move was' : `${lost} moves were`} undone.`
@@ -981,24 +1182,28 @@ async function start() {
   else if (offline && !run) $('say').textContent = outdated
     ? 'Update the app to get new days. These are the ones saved in it.'
     : 'No connection, so these are the days saved in the app.'
-  if (!run) setPlaying(playing)
-  $('pick').hidden = false
+  if (!run) { time = startTime(); setPlaying(playing) }
+  $('pick').hidden = $('what').hidden = false
+  let met = false
+  try { met = !!localStorage.getItem('subway-guide') } catch { /* private browsing */ }
+  if (!met && !kept) showGuide()
 
   let before = performance.now(), boardAt = 0
   const frame = (now: number) => {
-    if (playing && !$<HTMLDialogElement>('ranks').open) { // the leaderboard stops the clock
+    if (playing && !boxes.some(b => b.open)) { // an open box stops the clock
       const stop = run ? endOfDay : MIDNIGHT
       moveTo(Math.min(stop, time + (Math.min(now - before, 250) / 1000) * speed))
       if (time >= stop) setPlaying(false)
+      const end = run ? deadline(run, riding ? trips[riding.trip].stops[riding.from].depart : undefined) : Infinity
       if (riding) {
         const t = trips[riding.trip], p = whereIs(t.stops, time)
         const at = p?.kind === 'moving' ? pointOn(p.from, p.to, p.along) : stations[p ? p.at : t.stops[riding.from].station]
         if (time >= t.stops[riding.from].depart) keepInView(at as Station, true)
-        if (time >= t.stops[riding.to].arrive) settle()
+        if (time >= Math.min(t.stops[riding.to].arrive, end)) settle()
       }
       if (walking) {
         keepInView(walkerAt() as Station, true)
-        if (time >= walking.end) settle()
+        if (time >= Math.min(walking.end, end)) settle()
       }
       if ((picked !== null || riding || walking) && now - boardAt > 500) { boardAt = now; showBoard() }
     }

@@ -13,14 +13,15 @@
   <h1 id="clock">Loading</h1>
   <p id="day">Getting the trains ready</p>
   <div id="count" hidden>
-    <p><b id="done">0</b> / <span id="total">472</span> <small>stations</small></p>
+    <p><b id="done">0</b><span id="of"> / <span id="total">472</span></span> <small>stations</small></p>
     <div id="race">
       <progress id="share" aria-label="Stations completed" value="0" max="472"></progress>
       <i id="mark" class="mark"></i>
     </div>
     <p id="pace"></p>
   </div>
-  <select id="pick" aria-label="Day to play" hidden></select>
+  <select id="what" class="choose" aria-label="Challenge" hidden></select>
+  <select id="pick" class="choose" aria-label="Day to play" hidden></select>
   <p id="say" role="status"></p>
 </header>
 <div id="zoom">
@@ -30,6 +31,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21v-7h6v7zM9 21V8h6v13zM15 21v-4h6v4z"/></svg>
     <span id="place"></span>
   </button>
+  <button id="help" aria-label="How to play">?</button>
 </div>
 <section id="board" hidden>
   <button id="close" aria-label="Close station">×</button>
@@ -45,7 +47,32 @@
   <h2 id="ranks-title">Leaderboard</h2>
   <p id="ranks-note"></p>
   <ol id="ladder"></ol>
-  <p>Earlier records had more or fewer stations, so their times are scaled to 472: real time × 472 ÷ stations. History from <a href="https://en.wikipedia.org/wiki/Subway_Challenge">Wikipedia</a>. This isn't an official ranking.</p>
+  <p id="ranks-about">Earlier records had more or fewer stations, so their times are scaled to 472: real time × 472 ÷ stations. History from <a href="https://en.wikipedia.org/wiki/Subway_Challenge">Wikipedia</a>. This isn't an official ranking.</p>
+</dialog>
+<dialog id="recap" aria-labelledby="recap-title">
+  <button id="recap-close" class="close" aria-label="Close recap">×</button>
+  <h2 id="recap-title"></h2>
+  <p id="recap-detail"></p>
+  <img id="picture" alt="Map of your route">
+  <button id="share-picture" class="main">Share picture</button>
+  <p id="recap-say" role="status"></p>
+  <h3>Where the time went</h3>
+  <ul id="split"></ul>
+  <h3 id="lost-title">Your biggest delays</h3>
+  <ol id="lost"></ol>
+</dialog>
+<dialog id="guide" aria-labelledby="guide-title">
+  <button id="guide-close" class="close" aria-label="Close guide">×</button>
+  <h2 id="guide-title">Ride the whole subway</h2>
+  <p>These are real trains from a real day in New York, sped up. Collect stations as fast as you can.</p>
+  <ol>
+    <li><b>1</b><span>Tap a station on the map, then <strong>Start here</strong>.</span></li>
+    <li><b>2</b><span>Pick a train, then where to get off. <strong class="gain">+5</strong> means 5 new stations.</span></li>
+    <li><b>3</b><span>Every station your train stops at is yours, and turns yellow. Skipped stations don't count.</span></li>
+  </ol>
+  <p>Take your time. The clock stops whenever you have a choice to make, and you can always undo.</p>
+  <button id="guide-short" class="main">Try a 1 hour challenge</button>
+  <button id="guide-full" class="other">Explore the map first</button>
 </dialog>
 <footer>
   <button id="play">Pause</button>

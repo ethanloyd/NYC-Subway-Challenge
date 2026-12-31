@@ -19,6 +19,16 @@ export type Move =
   | { kind: 'start'; station: number; time: number }
   | { kind: 'ride'; trip: number; from: number; to: number } // from and to are positions in the trip's stop list
   | { kind: 'walk'; to: number }
+  | { kind: 'finish' } // let the rest of a time limit run out
+
+/** What a challenge changes. */
+export interface Rules {
+  /** The official station numbers that count, or null for all of them. */
+  goal: Set<number> | null
+  /** Seconds from the first train until the run is over, or null for no limit. */
+  limit: number | null
+}
+export const DEFAULT_RULES: Rules = { goal: null, limit: null }
 
 export interface RunState {
   station: number
@@ -30,7 +40,12 @@ export interface RunState {
   lastTrip: number | null
   /** True if you just walked here. Walking times already include reaching the platform. */
   walked: boolean
+  rules: Rules
 }
+
+/** When a run with a time limit ends. */
+export const deadline = (state: RunState, boarding = Infinity): number =>
+  state.rules.limit === null ? Infinity : (state.boarded ?? boarding) + state.rules.limit
 
 export const DEFAULT_CHANGE = 180
 
@@ -54,6 +69,7 @@ export const changeTime = (world: World, from: number, to: number): number =>
 export function canBoard(world: World, state: RunState, d: { trip: number; stop: number }): boolean {
   const s = world.trips[d.trip].stops[d.stop]
   if (world.stations[s.station].group !== world.stations[state.station].group) return false
+  if (s.depart >= deadline(state)) return false
   if (d.trip === state.lastTrip || state.boarded === null) return s.depart >= state.time
   return s.depart >= state.time + timeToPlatform(world, state, s.station)
 }
@@ -93,10 +109,10 @@ export function idleLines(world: World & { trips: { letter: string }[] }, group:
 
 /** Official station numbers this ride would add: every stop the train makes while you are on it. */
 export function newStations(world: World, state: RunState, trip: number, from: number, to: number): Set<number> {
-  const out = new Set<number>()
-  for (const s of world.trips[trip].stops.slice(from, to + 1)) {
+  const out = new Set<number>(), { stops } = world.trips[trip], end = deadline(state, stops[from].depart)
+  for (const s of stops.slice(from, to + 1)) {
     const credit = world.stations[s.station].credit
-    if (credit && !state.visited.has(credit)) out.add(credit)
+    if (credit && !state.visited.has(credit) && s.arrive <= end && (state.rules.goal?.has(credit) ?? true)) out.add(credit)
   }
   return out
 }
@@ -108,6 +124,7 @@ export function realign(world: World, moves: Move[]): Move[] {
   return moves.map(m => {
     if (m.kind === 'start') { at = m.station; return m }
     if (m.kind === 'walk') { at = m.to; return m }
+    if (m.kind === 'finish') return m
     const stops = world.trips[m.trip]?.stops ?? [], here = world.stations[at]?.group
     const slide = [0, 1, 2].find(n => stops[m.to + n] && world.stations[stops[m.from + n].station].group === here) ?? 0
     at = stops[m.to + slide]?.station ?? -1
@@ -115,45 +132,53 @@ export function realign(world: World, moves: Move[]): Move[] {
   })
 }
 
-/** Play every move in order. Throws if a move breaks the rules. */
-export function play(world: World, moves: Move[]): RunState | null {
-  let state: RunState | null = null
-  for (const m of moves) {
-    if (m.kind === 'start') {
-      if (state) throw new Error('A run can only start once')
-      if (!world.stations[m.station]?.credit) throw new Error('A run must start at a station that counts')
-      state = { station: m.station, time: m.time, boarded: null, visited: new Set(), lastTrip: null, walked: false }
-      continue
-    }
-    if (!state) throw new Error('Pick a station to start from first')
-    if (m.kind === 'walk') {
-      if (state.boarded === null) throw new Error('A run starts with a train ride')
-      const from: number = state.station
-      const walk = world.walks.get(from)?.find(w => w.to === m.to)
-      if (!walk) throw new Error('That is too far to walk')
-      // Walking to a station doesn't collect it. A train has to stop there with you on board.
-      state = { ...state, station: m.to, time: state.time + walk.seconds, lastTrip: null, walked: true }
-      continue
-    }
-    const stops = world.trips[m.trip]?.stops
-    if (!stops || !stops[m.to] || m.from < 0 || m.to <= m.from) throw new Error('That ride does not exist')
-    if (!canBoard(world, state, { trip: m.trip, stop: m.from })) throw new Error('You cannot catch that train')
-    state = {
-      station: stops[m.to].station,
-      time: stops[m.to].arrive,
-      boarded: state.boarded ?? stops[m.from].depart,
-      visited: new Set([...state.visited, ...newStations(world, state, m.trip, m.from, m.to)]),
-      lastTrip: m.trip,
-      walked: false,
-    }
+/** Make one move. Throws if it breaks the rules. */
+export function step(world: World, state: RunState | null, m: Move, rules: Rules = DEFAULT_RULES): RunState {
+  if (m.kind === 'start') {
+    if (state) throw new Error('A run can only start once')
+    if (!world.stations[m.station]?.credit) throw new Error('A run must start at a station that counts')
+    return { station: m.station, time: m.time, boarded: null, visited: new Set(), lastTrip: null, walked: false, rules }
   }
-  return state
+  if (!state) throw new Error('Pick a station to start from first')
+  if (m.kind !== 'ride') {
+    if (state.boarded === null) throw new Error('A run starts with a train ride')
+    const end = deadline(state)
+    if (state.time >= end) throw new Error('Time is up')
+    if (m.kind === 'finish') {
+      if (end === Infinity) throw new Error('This run has no time limit')
+      return { ...state, time: end }
+    }
+    const { station } = state, walk = world.walks.get(station)?.find(w => w.to === m.to)
+    if (!walk) throw new Error('That is too far to walk')
+    if (state.time + walk.seconds > end) return { ...state, time: end }
+    // Walking to a station doesn't collect it. A train has to stop there with you on board.
+    return { ...state, station: m.to, time: state.time + walk.seconds, lastTrip: null, walked: true }
+  }
+  const stops = world.trips[m.trip]?.stops
+  if (!stops || !stops[m.to] || m.from < 0 || m.to <= m.from) throw new Error('That ride does not exist')
+  if (!canBoard(world, state, { trip: m.trip, stop: m.from })) throw new Error('You cannot catch that train')
+  const boarded = state.boarded ?? stops[m.from].depart, end = deadline(state, boarded)
+  let at = m.to
+  while (at > m.from && stops[at].arrive > end) at-- // time ran out on the way
+  return {
+    ...state,
+    station: stops[at].station,
+    time: Math.min(stops[m.to].arrive, end),
+    boarded,
+    visited: new Set([...state.visited, ...newStations(world, state, m.trip, m.from, m.to)]),
+    lastTrip: m.trip,
+    walked: false,
+  }
 }
 
+/** Play every move in order. Throws if a move breaks the rules. */
+export const play = (world: World, moves: Move[], rules: Rules = DEFAULT_RULES): RunState | null =>
+  moves.reduce<RunState | null>((state, m) => step(world, state, m, rules), null)
+
 /** As much of a saved run as still follows the rules, from the start. */
-export function fitting(world: World, moves: Move[]): Move[] {
+export function fitting(world: World, moves: Move[], rules: Rules = DEFAULT_RULES): Move[] {
   for (let n = moves.length; n > 0; n--) {
-    try { play(world, moves.slice(0, n)); return moves.slice(0, n) } catch { /* try one move fewer */ }
+    try { play(world, moves.slice(0, n), rules); return moves.slice(0, n) } catch { /* try one move fewer */ }
   }
   return []
 }
