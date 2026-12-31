@@ -1,8 +1,9 @@
-import { LADDER, ordinal, placeOf, RECORD } from './records.ts'
+import { CITIES, type City } from './cities.ts'
+import { ordinal, placeOf } from './records.ts'
 import '@fontsource/archivo/latin-400.css'
 import '@fontsource/archivo/latin-600.css'
 import '@fontsource/archivo/latin-800.css'
-import { beats, CHALLENGES, type Challenge } from './challenges.ts'
+import { beats, includes, type Challenge } from './challenges.ts'
 import type { Stop } from './clean.ts'
 import { paintPicture } from './picture.ts'
 import { recap, type Loss } from './recap.ts'
@@ -10,18 +11,17 @@ import { clockText, whereIs } from './replay.ts'
 import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign, deadline, DEFAULT_RULES, type Rules } from './run.ts'
 
 type XY = [number, number]
-interface Station { name: string; x: number; y: number; group: number; credit: number; borough?: string }
-interface Trip { letter: string; colour: string; stops: Stop[] }
-interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[]; gaps?: { lines: string; from: number; to: number }[] }
+interface Station { name: string; x: number; y: number; group: number; credit: number; borough?: string; routes?: string[] }
+interface Trip { letter: string; /** What people call it, such as "A" or "Red Line". */ name: string; colour: string; stops: Stop[] }
+interface Day { date: string; midnight: number; next: string; nextMidnight: number; closed: string[]; gaps?: { lines: string; /** Set when one line had no trains. */ line?: string; from: number; to: number }[] }
 interface Track { colours: string[]; pts: XY[]; dist: number[] }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('map')
 const ctx = canvas.getContext('2d')!
 const MORNING = 9 * 3600
-const START = 2 * 3600 // 2 AM, about when recent record attempts set off from the Rockaways
 const MIDNIGHT = 24 * 3600 // the latest a run can start; the recording goes on into the next day
-const SAVE = 'subway-run', BEST = 'subway-best'
+const CITY = 'subway-city'
 const WARMUP = 1800 // seconds of a run before its pace means much
 
 // The website reads the files next to it. The phone apps read the website's, to get new days, and
@@ -32,26 +32,41 @@ const inApp = !!(window as { Capacitor?: { isNativePlatform(): boolean } }).Capa
 let home = './data', offline = false, outdated = false
 
 const load = async (name: string, fresh = false) => {
-  const r = await fetch(`${home}/${name}.json`, fresh ? { cache: 'no-cache' } : {})
+  const r = await fetch(`${home}/${city.folder}${name}.json`, fresh ? { cache: 'no-cache' } : {})
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
   return r.json()
 }
 
+// ---- the city ----
+const remember = (id: string) => { try { localStorage.setItem(CITY, id) } catch { /* private browsing */ } }
+/** The city in the link, or the one played last, or New York. */
+function pickCity(): City {
+  const linked = CITIES.find(c => c.id === new URLSearchParams(location.search).get('city'))
+  if (linked) remember(linked.id)
+  let last: string | null = null
+  try { last = localStorage.getItem(CITY) } catch { /* private browsing */ }
+  return linked ?? CITIES.find(c => c.id === last) ?? CITIES[0]
+}
+let city = pickCity()
+/** Each city keeps its own run and best results. New York's keep the names they had before there were others. */
+const key = (name: string) => (city.folder ? `${name}-${city.id}` : name)
+
 // ---- state ----
 let stations: Station[] = [], trips: Trip[] = [], endOfDay = 86400, total = 472, date = ''
-let days: Day[] = [], routes: Record<string, [string, string]> = {}
+let days: Day[] = [], routes: Record<string, [letter: string, colour: string, name?: string]> = {}
 let world: World
-let challenge: Challenge = CHALLENGES[0], rules: Rules = DEFAULT_RULES, open = new Set<number>() // open: stations with trains that day
+let challenge: Challenge = city.challenges[0], rules: Rules = DEFAULT_RULES, open = new Set<number>() // open: stations with trains that day
 let top: number | null = null // your best result in this challenge
 type GameWorld = World & { trips: Trip[] }
 const tracks = new Map<string, Track>()
 const linePaths = new Map<string, Path2D>()
 const cityLand = new Path2D(), otherLand = new Path2D()
+let holes = false // the land has lakes cut out of it
 const boroughs: { name: string; x: number; y: number }[] = []
 /** One place on the map: a station, or several joined by a free transfer. */
 interface Place { group: number; names: string[]; x: number; y: number; parts: Station[]; lines: [string, string][] }
 let places: Place[] = [] // busiest first, so big stations get their names drawn first
-let time = START, playing = false, speed = 60, picked: number | null = null
+let time = city.start, playing = false, speed = 60, picked: number | null = null
 // The run: the list of moves so far, where they lead, the ride under way, and the train being considered.
 let moves: Move[] = [], run: RunState | null = null
 let riding: { trip: number; from: number; to: number } | null = null
@@ -112,7 +127,7 @@ function draw() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   if (walking) drawWalker()
   $('clock').textContent = clockText(time)
-  $('day').textContent = !run ? '' : lengthText(elapsed()) + (challenge.limit ? ` / ${lengthText(challenge.limit)}` : challenge.id === 'full' ? ` / ${lengthText(RECORD)} record` : '')
+  $('day').textContent = !run ? '' : lengthText(elapsed()) + (challenge.limit ? ` / ${lengthText(challenge.limit)}` : challenge.id === 'full' ? ` / ${lengthText(city.record)} record` : '')
   if (run) showPace(seen.size)
   showPlace(seen.size)
   $('count').hidden = !run
@@ -126,7 +141,7 @@ function draw() {
 
 /** How you're doing against the record. The mark on the bar is where a steady record run would be by now. */
 function showPace(done: number) {
-  const spent = elapsed(), pace = $('pace'), full = challenge.id === 'full', target = full ? RECORD : challenge.limit ? null : top
+  const spent = elapsed(), pace = $('pace'), full = challenge.id === 'full', target = full ? city.record : challenge.limit ? null : top
   $('mark').hidden = target === null
   if (target) $('mark').style.left = `${Math.min(1, spent / target) * 100}%`
   let words = '', against = ''
@@ -135,9 +150,9 @@ function showPace(done: number) {
   else if (done === total && !full) words = top !== null && spent > top ? `Your best is ${lengthText(top)}` : 'Your best yet!'
   else if (target === null) words = 'Your first try at this one'
   else if (!full) [words, against] = spent >= target ? [`${lengthText(spent - target)} over your best`, ''] : [leadText(lead(done, total, spent, target)), 'your best pace']
-  else if (done === total) words = spent < RECORD ? `Record beaten by ${lengthText(RECORD - spent)}!` : `${lengthText(spent - RECORD)} over the record`
-  else if (spent >= RECORD) words = `${lengthText(spent - RECORD)} past the record`
-  else [words, against] = [leadText(lead(done, total, spent, RECORD)), 'record pace']
+  else if (done === total) words = spent < city.record ? `Record beaten by ${lengthText(city.record - spent)}!` : `${lengthText(spent - city.record)} over the record`
+  else if (spent >= city.record) words = `${lengthText(spent - city.record)} past the record`
+  else [words, against] = [leadText(lead(done, total, spent, city.record)), 'record pace']
   if (pace.dataset.text === words) return // this runs on every frame
   pace.dataset.text = words
   pace.replaceChildren(make('b', words), ...(against ? [' ', make('i', '', 'mark'), against] : []))
@@ -152,11 +167,11 @@ function forecast(done: number): number | null {
 }
 
 /** Your best result on this device: seconds, or stations if the challenge has a time limit. */
-const bestKey = (c: Challenge) => (c.id === 'full' ? BEST : `${BEST}-${c.id}`)
+const bestKey = (c: Challenge) => (key(c.id === 'full' ? 'subway-best' : `subway-best-${c.id}`))
 const best = (c = challenge) => { try { return +(localStorage.getItem(bestKey(c)) ?? 0) || null } catch { return null } }
 
 function showPlace(done: number) {
-  const pace = forecast(done), text = pace === null ? '' : ordinal(placeOf(pace))
+  const pace = forecast(done), text = pace === null ? '' : ordinal(placeOf(pace, city.ladder))
   if ($('place').textContent !== text) $('place').textContent = text
 }
 
@@ -166,7 +181,7 @@ function showLadder() {
   $('ranks-about').hidden = !full
   if (!full) {
     $('ranks-note').textContent = 'Kept on this device.'
-    $('ladder').replaceChildren(...CHALLENGES.map(c => {
+    $('ladder').replaceChildren(...city.challenges.map(c => {
       const li = make('li', '', c === challenge ? 'rung you' : 'rung'), got = best(c)
       li.append(make('b'), label(c.name), make('time', got === null ? 'Not yet' : c.limit ? `${got} stations` : lengthText(got)))
       return li
@@ -175,14 +190,14 @@ function showLadder() {
   }
   const done = visitedNow().size, pace = forecast(done), finished = run !== null && done === total, top = best()
   type Rung = { who: string; detail: string; seconds: number; you?: boolean }
-  const rungs: Rung[] = LADDER.map(r => ({ who: r.who, detail: `${r.year}: ${lengthText(r.seconds)} for ${r.stations} stations`, seconds: r.scaled }))
+  const rungs: Rung[] = city.ladder.map(r => ({ who: r.who, detail: r.stations ? `${r.year}: ${lengthText(r.seconds)} for ${r.stations} stations` : String(r.year), seconds: r.scaled }))
   if (pace !== null) rungs.push({ who: 'You', detail: finished ? 'This run' : 'This run, if you keep up this pace', seconds: pace, you: true })
   if (top !== null && !(finished && Math.round(pace!) === top)) rungs.push({ who: 'Your best', detail: 'Finished run', seconds: top, you: true })
   rungs.sort((a, b) => a.seconds - b.seconds)
-  const next = pace === null ? null : LADDER.findLast(r => r.scaled <= pace)
+  const next = pace === null ? null : city.ladder.findLast(r => r.scaled <= pace)
   $('ranks-note').textContent = pace === null
     ? run ? 'Your place appears half an hour into your run.' : 'Start a run to see where you\'d place.'
-    : `${finished ? 'You finished in' : 'You\'re on pace for'} ${ordinal(placeOf(pace))} place. ${next ? `Next to beat: ${next.who}, ${lengthText(pace - next.scaled)} faster.` : 'Nobody has been faster!'}`
+    : `${finished ? 'You finished in' : 'You\'re on pace for'} ${ordinal(placeOf(pace, city.ladder))} place. ${next ? `Next to beat: ${next.who}, ${lengthText(pace - next.scaled)} faster.` : 'Nobody has been faster!'}`
   let place = 0
   $('ladder').replaceChildren(...rungs.map(r => {
     const extra = r.who === 'Your best' && pace !== null // only one of your rows takes a place
@@ -204,20 +219,20 @@ for (const box of boxes) {
 // ---- the challenges ----
 /** Work out which stations count today. */
 function setRules() {
-  const goal = new Set(stations.filter(s => open.has(s.credit) && (!challenge.borough || s.borough === challenge.borough)).map(s => s.credit))
+  const goal = new Set(stations.filter(s => open.has(s.credit) && includes(challenge, s)).map(s => s.credit))
   total = goal.size
-  rules = { goal: challenge.borough ? goal : null, limit: challenge.limit ?? null }
+  rules = { goal: challenge.borough || challenge.routes ? goal : null, limit: challenge.limit ?? null }
   top = best()
   $<HTMLSelectElement>('what').value = challenge.id
-  const shut = [...new Set(stations.filter(s => s.credit && !open.has(s.credit) && (!challenge.borough || s.borough === challenge.borough)).map(s => s.name))]
+  const shut = [...new Set(stations.filter(s => s.credit && !open.has(s.credit) && includes(challenge, s)).map(s => s.name))]
   $('say').textContent = [
     shut.length ? `Closed all day: ${shut.join(', ')}.${challenge.limit ? '' : ` You need the other ${total}.`}` : '',
-    ...(days.find(d => d.date === date)!.gaps ?? []).map(g => `The recording is missing the ${g.lines[0] === '1' ? '1 to 7' : [...g.lines].join(', ')} trains from ${clockText(g.from)} to ${clockText(g.to)}.`),
+    ...(days.find(d => d.date === date)!.gaps ?? []).map(g => g.line ? `No ${g.line} trains from ${clockText(g.from)} to ${clockText(g.to)}.` : `The recording is missing the ${g.lines[0] === '1' ? '1 to 7' : [...g.lines].join(', ')} trains from ${clockText(g.from)} to ${clockText(g.to)}.`),
   ].join(' ').trim()
 }
 
 /** Record attempts start at 2 AM. The short challenges are better in the morning, with more trains. */
-const startTime = () => (challenge.id === 'full' ? START : MORNING)
+const startTime = () => (challenge.id === 'full' ? city.start : MORNING)
 
 /** Fit these stations on the screen. */
 function show(list: Station[]) {
@@ -234,10 +249,10 @@ function choose(c: Challenge) {
   setRules()
   moveTo(startTime())
   overKey = ''
-  show(stations.filter(s => !c.borough || s.borough === c.borough))
+  show(stations.filter(s => includes(c, s)))
   showBoard()
 }
-$<HTMLSelectElement>('what').onchange = e => choose(CHALLENGES.find(c => c.id === (e.target as HTMLSelectElement).value)!)
+$<HTMLSelectElement>('what').onchange = e => choose(city.challenges.find(c => c.id === (e.target as HTMLSelectElement).value)!)
 
 /** Is this run finished? */
 const isOver = () => run !== null && run.boarded !== null && (challenge.limit ? run.time >= deadline(run) : run.visited.size === total)
@@ -245,9 +260,9 @@ const isOver = () => run !== null && run.boarded !== null && (challenge.limit ? 
 // ---- the recap ----
 const nameOf = (station: number) => stations[station].name
 function lossText({ kind, from, to, trip }: Loss): string {
-  if (kind === 'wait') return `Changing and waiting for the ${trips[trip!].letter} at ${nameOf(from)}`
+  if (kind === 'wait') return `Changing and waiting for the ${trips[trip!].name} at ${nameOf(from)}`
   if (kind === 'walk') return `Walking from ${nameOf(from)} to ${nameOf(to)}`
-  return `The ${trips[trip!].letter} from ${nameOf(from)} to ${nameOf(to)}, past stations you had`
+  return `The ${trips[trip!].name} from ${nameOf(from)} to ${nameOf(to)}, past stations you had`
 }
 
 let picture: File | null = null
@@ -295,8 +310,8 @@ async function showRecap() {
   await document.fonts.ready
   const c = document.createElement('canvas')
   paintPicture(c, {
-    headline, detail, challenge: challenge.name, day: new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), parts, legs, lengthText,
-    land: { city: cityLand, other: otherLand, lines: linePaths },
+    headline, detail, challenge: challenge.name, city: city.name, credit: city.credit, day: new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), parts, legs, lengthText,
+    land: { city: cityLand, other: otherLand, holes, lines: linePaths },
     stations: stations.filter(s => !rules.goal || rules.goal.has(s.credit)).map(s => ({ x: s.x, y: s.y, got: state.visited.has(s.credit) })),
   })
   const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png'))
@@ -314,7 +329,7 @@ const canShare = () => inApp || (!!picture && !!navigator.canShare?.({ files: [p
 
 $('share-picture').onclick = async () => {
   if (!picture) return
-  const text = `${$('recap-title').textContent} on the NYC Subway Challenge`
+  const text = `${$('recap-title').textContent} on the ${city.folder ? `${city.name} map of the ` : ''}NYC Subway Challenge`
   try {
     if (inApp) {
       // The apps can't share from the page itself, so save the picture and hand it to the phone.
@@ -354,9 +369,8 @@ $('guide').onclose = () => { try { localStorage.setItem('subway-guide', 'seen') 
 $('guide-full').onclick = () => $<HTMLDialogElement>('guide').close()
 $('guide-short').onclick = () => {
   $<HTMLDialogElement>('guide').close()
-  choose(CHALLENGES.find(c => c.id === 'hour1')!)
-  // A good first station: the end of one line, so there's only one way to go.
-  const first = stations.find(s => s.name === 'Flushing-Main St') ?? stations[0]
+  choose(city.challenges.find(c => c.id === 'hour1')!)
+  const first = stations.find(s => s.name === city.first) ?? stations[0]
   picked = first.group
   scale = 0.045
   showBoard()
@@ -431,8 +445,8 @@ function paintUnder(ctx: CanvasRenderingContext2D, bg: string, water: string, aw
     ctx.lineWidth = 40 // closes hairline gaps where two shapes meet
     for (const [path, colour] of [[otherLand, away], [cityLand, bg]] as const) {
       ctx.fillStyle = ctx.strokeStyle = colour
-      ctx.fill(path)
-      ctx.stroke(path)
+      ctx.fill(path, holes ? 'evenodd' : 'nonzero')
+      if (!holes) ctx.stroke(path)
     }
   })
   ctx.textAlign = 'center'
@@ -543,7 +557,7 @@ function drawTrains(bg: string) {
     ctx.stroke()
     if (size >= 12) {
       ctx.fillStyle = inkOn(t.colour)
-      ctx.font = `800 ${size * 0.72}px Archivo, sans-serif`
+      ctx.font = `800 ${size * (t.letter.length > 1 ? 0.6 : 0.72)}px Archivo, sans-serif`
       ctx.fillText(t.letter, 0, size * 0.05)
     }
     ctx.restore()
@@ -633,7 +647,7 @@ function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen:
       ctx.roundRect(x + i * tag, y + base, 15, 15, 4)
       ctx.fill()
       ctx.fillStyle = inkOn(colour)
-      ctx.font = '800 11px Archivo, sans-serif'
+      ctx.font = `800 ${letter.length > 1 ? 9 : 11}px Archivo, sans-serif`
       ctx.textAlign = 'center'
       ctx.fillText(letter, x + i * tag + 7.5, y + base + 8)
       ctx.textAlign = 'left'
@@ -662,8 +676,8 @@ function visitedNow(): Set<number> {
 
 function save() {
   try {
-    if (moves.length) localStorage.setItem(SAVE, JSON.stringify({ date, moves, challenge: challenge.id }))
-    else localStorage.removeItem(SAVE)
+    if (moves.length) localStorage.setItem(key('subway-run'), JSON.stringify({ date, moves, challenge: challenge.id }))
+    else localStorage.removeItem(key('subway-run'))
   } catch { /* private browsing: the run just won't be remembered */ }
 }
 
@@ -766,7 +780,9 @@ const label = (main: string, extra = '') => {
 }
 const groupName = (g: number) => places.find(p => p.group === g)!.names.join(' / ')
 const changeText = (seconds: number) => (seconds ? `${lengthText(seconds)} to change` : run?.walked ? 'no change needed' : 'cross-platform change')
-const lastStop = (t: Trip) => stations[t.stops[t.stops.length - 1].station].name
+/** Where this train is heading from one of its stops. A train that will come back through here is going round the Loop first. */
+const lastStop = (t: Trip, from: number) => city.loop && t.stops.some((s, i) => i > from && s.station === t.stops[from].station)
+  ? city.loop : stations[t.stops[t.stops.length - 1].station].name
 
 function showBoard() {
   const panel = $('board')
@@ -778,7 +794,7 @@ function showBoard() {
   if (riding && run) {
     const t = trips[riding.trip], exit = t.stops[riding.to], first = t.stops[riding.from]
     const next = t.stops.slice(riding.from, riding.to + 1).find(s => s.arrive > time) ?? exit
-    title = time < first.depart ? `Waiting for the ${t.letter}` : `On the ${t.letter} to ${lastStop(t)}`
+    title = time < first.depart ? `Waiting for the ${t.name}` : `On the ${t.name} to ${lastStop(t, riding.from)}`
     note = time < first.depart ? `It leaves at ${clockText(first.depart)}.` : `Next stop ${stations[next.station].name}. Getting off at ${stations[exit.station].name}, ${clockText(exit.arrive)}.`
     buttons = [['Skip ahead', () => settle()]]
   } else if (walking) {
@@ -799,7 +815,7 @@ function showBoard() {
     if (all.length > listed) buttons.push(['Farther', () => { listed += 6; showBoard() }])
   } else if (run && picked === here && choice) {
     const d = choice, t = trips[d.trip]
-    title = `${t.letter} toward ${lastStop(t)}`
+    title = `${t.name} toward ${lastStop(t, d.stop)}`
     note = `Where will you get off? Leaves at ${clockText(d.depart)}. The number is how many new stations you collect.`
     // With a time limit, show one stop past the end, for riding until time runs out.
     const end = deadline(run, d.depart), late = t.stops.findIndex((s, i) => i > d.stop && s.arrive > end)
@@ -815,12 +831,12 @@ function showBoard() {
     const trains = done ? [] : catchable(world, run, listed + 1, only === null ? undefined : trip => trips[trip].letter === only)
     note = done
       ? challenge.limit ? `Time's up! You got ${run.visited.size} stations. ${run.visited.size === top ? 'That\'s your best so far.' : `Your best is ${top}.`}`
-      : challenge.borough ? `All ${total} stations in ${lengthText(took)}. ${Math.round(took) === top ? 'That\'s your best so far.' : `Your best is ${lengthText(top!)}.`}`
-      : `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : `That's ${ordinal(placeOf(took))} on the leaderboard.`}`
+      : challenge.id !== 'full' ? `All ${total} stations in ${lengthText(took)}. ${Math.round(took) === top ? 'That\'s your best so far.' : `Your best is ${lengthText(top!)}.`}`
+      : `All ${total} stations in ${lengthText(took)}. ${took < city.record ? `You beat the record of ${lengthText(city.record)}!` : `That's ${ordinal(placeOf(took, city.ladder))} on the leaderboard.`}`
       : trains.length ? `You are here and the clock is paused. ${only ? `Showing only the ${only}:` : 'Pick a train, or tap a line to see only its trains:'}` : only ? `No more ${only} trains here in this recording.` : challenge.limit ? 'No more trains leave before time runs out.' : 'No more trains in this recording. Undo to try another way.'
     rows = trains.slice(0, listed).map(d => {
       const t = trips[d.trip], n = newStations(world, run!, d.trip, d.stop, t.stops.length - 1).size
-      return row([badge(t), label(lastStop(t), `up to ${n} new${run!.boarded === null ? '' : d.trip === run!.lastTrip ? ', stay on this train' : `, ${changeText(timeToPlatform(world, run!, t.stops[d.stop].station))}`}`), make('time', clockText(d.depart))], () => { choice = d; showBoard(); panel.scrollTop = 0 })
+      return row([badge(t), label(lastStop(t, d.stop), `up to ${n} new${run!.boarded === null ? '' : d.trip === run!.lastTrip ? ', stay on this train' : `, ${changeText(timeToPlatform(world, run!, t.stops[d.stop].station))}`}`), make('time', clockText(d.depart))], () => { choice = d; showBoard(); panel.scrollTop = 0 })
     })
     if (trains.length > listed) buttons = [['Later trains', () => { listed += 6; showBoard() }]]
     if (done) buttons = [['See your recap', showRecap]]
@@ -832,7 +848,7 @@ function showBoard() {
     title = groupName(picked!)
     const next = (world.departures.get(picked!) ?? []).filter(d => d.depart >= time).slice(0, 6)
     note = next.length ? (playing ? 'Next trains:' : 'Clock paused. Next trains:') : 'No more trains in this recording.'
-    rows = next.map(d => row([badge(trips[d.trip]), label(lastStop(trips[d.trip])), make('time', clockText(d.depart))]))
+    rows = next.map(d => row([badge(trips[d.trip]), label(lastStop(trips[d.trip], d.stop)), make('time', clockText(d.depart))]))
     if (run) buttons = [['Back to my station', () => { picked = here; keepInView(stations[run!.station]); showBoard() }]]
     else buttons = [[`Start here at ${clockText(time)}`, () => startRun(picked!)]]
   }
@@ -845,7 +861,7 @@ function showBoard() {
   const lines = riding || walking || choice || choosingWalk ? [] : places.find(p => p.group === picked)!.lines
   const idle = lines.length ? idleLines(world as GameWorld, picked!, lines.map(l => l[0]), time) : new Map<string, number | null>()
   $('lines').replaceChildren(...lines.map(([letter, colour]) => {
-    const b = badge({ letter, colour, stops: [] })
+    const b = badge({ letter, colour, name: letter, stops: [] })
     b.classList.toggle('off', idle.has(letter) && only !== letter)
     if (!run || picked !== here || lines.length < 2) return b
     const pick = make('button')
@@ -967,6 +983,12 @@ $('play').onclick = () => { if (time >= MIDNIGHT) moveTo(0); setPlaying(!playing
 $('close').onclick = () => { picked = null; showBoard() }
 $<HTMLSelectElement>('speed').onchange = e => { speed = +(e.target as HTMLSelectElement).value }
 $('undo').onclick = undo
+// Every city has its own map, trains and saved run, so start afresh.
+$<HTMLSelectElement>('where').onchange = e => {
+  const { value } = e.target as HTMLSelectElement
+  remember(value)
+  location.search = `?city=${value}`
+}
 $<HTMLSelectElement>('pick').onchange = async e => {
   const list = e.target as HTMLSelectElement
   list.disabled = true
@@ -1016,7 +1038,8 @@ const unpack = (file: [string, number[]][], shift: number): Trip[] => file.map((
     last = arrive + flat[i + 2]
     stops.push({ station: flat[i], arrive, depart: last })
   }
-  return { letter: routes[route][0], colour: routes[route][1], stops }
+  const [letter, colour, name = letter] = routes[route]
+  return { letter, name, colour, stops }
 })
 
 /** Load a day's trains, the ones still out from the night before, and the day after so a run can cross midnight. */
@@ -1057,8 +1080,17 @@ const dayName = (d: string) => {
 }
 
 async function start() {
+  let offered: City[] = [], away = ''
   // All the files must come from the same place, because they refer to each other by row number.
-  const loadAll = () => Promise.all([load('info', true), ...['stations', 'changes', 'tracks', 'land', 'walks'].map(n => load(n))])
+  const loadAll = async () => {
+    // Which cities have trains today. A city drops out if its data couldn't be prepared.
+    const r = await fetch(`${home}/cities.json`, { cache: 'no-cache' })
+    if (!r.ok && r.status !== 404) throw new Error(`cities: ${r.status}`)
+    const ready = r.ok ? await r.json() as string[] : []
+    offered = CITIES.filter(c => !c.folder || ready.includes(c.id))
+    if (!offered.includes(city)) { away = city.name; city = CITIES[0]; challenge = city.challenges[0]; time = city.start }
+    return Promise.all([load('info', true), ...['stations', 'changes', 'tracks', 'land', 'walks'].map(n => load(n))])
+  }
   let files: Awaited<ReturnType<typeof loadAll>> | null = null
   if (inApp && !sessionStorage.getItem('offline')) {
     home = SITE
@@ -1078,10 +1110,24 @@ async function start() {
     offline = inApp
     files = await loadAll()
   }
+  $('where').replaceChildren(...offered.map(c => {
+    const o = document.createElement('option')
+    o.value = c.id
+    o.textContent = c.name
+    return o
+  }))
+  $<HTMLSelectElement>('where').value = city.id
+  $('guide-title').textContent = city.whole
+  $('guide-about').textContent = `These are real trains from a real day in ${city.name}, sped up. Collect stations as fast as you can.`
+  $('guide-note').textContent = city.note ?? ''
+  $('guide-note').hidden = !city.note
+  $('ranks-about').innerHTML = city.aboutRecords
+  $('data-about').innerHTML = city.aboutData
   const [info, st, ch, tr, land, onFoot] = files
   routes = info[0].routes
   days = info[0].days
-  stations = st.map(([name, x, y, group, credit, borough]: [string, number, number, number, number, string?]) => ({ name, x, y, group, credit, borough }))
+  stations = st.map(([name, x, y, group, credit, part]: [string, number, number, number, number, (string | string[])?]) =>
+    ({ name, x, y, group, credit, ...(typeof part === 'string' ? { borough: part } : { routes: part }) }))
   world = {
     trips, stations,
     departures: new Map(),
@@ -1114,7 +1160,8 @@ async function start() {
   }
   const biggest = new Map<string, number>()
   for (const [name, flat] of land as [string, number[]][]) {
-    const path = name ? cityLand : otherLand
+    const path = name ? cityLand : otherLand, outline = name === '+' || name === '~' // a piece of land, or a lake in it
+    holes ||= outline
     let area = 0, sx = 0, sy = 0
     for (let i = 0; i < flat.length; i += 2) {
       if (i) path.lineTo(flat[i], flat[i + 1])
@@ -1125,13 +1172,13 @@ async function start() {
       sy += (flat[i + 1] + flat[j + 1]) * cross
     }
     path.closePath()
-    if (name && Math.abs(area) > (biggest.get(name) ?? 0)) {
+    if (name && !outline && Math.abs(area) > (biggest.get(name) ?? 0)) {
       if (biggest.has(name)) boroughs.splice(boroughs.findIndex(b => b.name === name), 1)
       biggest.set(name, Math.abs(area))
       boroughs.push({ name, x: sx / (6 * area), y: sy / (6 * area) }) // the balance point of the shape
     }
   }
-  $('what').replaceChildren(...CHALLENGES.filter(c => !c.borough || stations.some(s => s.borough === c.borough)).map(c => {
+  $('what').replaceChildren(...city.challenges.filter(c => stations.some(s => includes(c, s))).map(c => {
     const o = document.createElement('option')
     o.value = c.id
     o.textContent = c.name
@@ -1146,8 +1193,8 @@ async function start() {
   $('day').textContent = ''
 
   let kept: { date: string; moves: Move[]; challenge?: string } | null = null
-  try { kept = JSON.parse(localStorage.getItem(SAVE) ?? 'null') } catch { /* nothing usable was saved */ }
-  challenge = CHALLENGES.find(c => c.id === kept?.challenge) ?? challenge
+  try { kept = JSON.parse(localStorage.getItem(key('subway-run')) ?? 'null') } catch { /* nothing usable was saved */ }
+  challenge = city.challenges.find(c => c.id === kept?.challenge) ?? challenge
   const keptDay = days.find(d => d.date === kept?.date)
   try { await openDay(keptDay ?? days.findLast(d => !d.gaps?.length) ?? days[days.length - 1]) }
   catch (err) {
@@ -1182,8 +1229,10 @@ async function start() {
   else if (offline && !run) $('say').textContent = outdated
     ? 'Update the app to get new days. These are the ones saved in it.'
     : 'No connection, so these are the days saved in the app.'
+  if (away) $('say').textContent = `${away} has no trains to play today, so here's New York. Your ${away} run is still saved.`
   if (!run) { time = startTime(); setPlaying(playing) }
   $('pick').hidden = $('what').hidden = false
+  $('where').hidden = offered.length < 2
   let met = false
   try { met = !!localStorage.getItem('subway-guide') } catch { /* private browsing */ }
   if (!met && !kept) showGuide()

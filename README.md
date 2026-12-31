@@ -1,11 +1,14 @@
 # NYC Subway Challenge
 
-A sped-up replay of one real day on the NYC subway, growing into a Subway Challenge game.
+A Subway Challenge game played on a sped-up replay of one real day of trains, in New York and Boston. Chicago is built but not published yet: we're waiting on permission to use its data.
 
     npm install
     npm run data                 # download and shrink the last 7 days (needs curl, tar and unzip)
+    npm run data:boston          # the same for Boston, and data:chicago for Chicago
     npm run land                 # rebuild the shorelines (rarely needed, downloads about 90 MB)
     python3 tools/prepare-walks.py   # rebuild the walking routes (rarely needed, needs: pip install pyarrow)
+    python3 tools/prepare-walks.py boston   # the same for another city, after its npm run data:...
+    python3 tools/prepare-water.py boston   # rebuild its water (needs: pip install pyarrow shapely)
     npm run dev                  # play it in your browser while you edit
     npm test                     # check the rules
     npm run build                # make the finished web version in dist/
@@ -24,6 +27,9 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `android/` and `ios/` are the phone apps
 - `tools/make-icons.mjs` draws the app icon and splash screen
 - `tools/prepare-days.ts` turns raw recordings into small files
+- `tools/prepare-city.ts` does the same for Boston and Chicago, `tools/cities.json` describes them, and `tools/shared.ts` holds what every city uses
+- `src/timetable.ts` fills holes in a recording from the timetable
+- `src/cities.ts` holds each city's records, challenges and credits
 - `.github/workflows/daily.yml` refreshes the trains every morning
 - `tools/prepare-land.ts` builds the land shapes
 - `tools/prepare-walks.py` finds the shortest walks along real streets
@@ -34,4 +40,6 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `src/recap.ts` works out where the time went in a run, and `src/picture.ts` draws the picture to share
 - `src/main.ts` draws the map and handles taps
 
-Train times: subwaydata.nyc. Station positions, tracks and change times: MTA static timetable. Official station numbers: data.ny.gov. City shorelines: NYC City Planning, from github.com/dwillis/nyc-maps. Land outside the city: GSHHG and US Census county shapes. Streets: OpenStreetMap contributors (ODbL), via Overture Maps.
+New York train times: subwaydata.nyc. Station positions, tracks and change times: MTA static timetable. Official station numbers: data.ny.gov. City shorelines: NYC City Planning, from github.com/dwillis/nyc-maps. Land outside the city: GSHHG and US Census county shapes. Streets: OpenStreetMap contributors (ODbL), via Overture Maps.
+
+Boston train times, map and change times: data provided by MassDOT and the MBTA. Chicago: data provided by Chicago Transit Authority, with train arrivals recorded by [Chicago LAMP](https://chicago-lamp.com) and the Yellow Line taken from the timetable. Water in both: OpenStreetMap contributors (ODbL), via Overture Maps. Records in both: [TransitRuns](https://www.transitruns.org). Not affiliated with any of the transit agencies.

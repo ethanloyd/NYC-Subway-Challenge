@@ -2,8 +2,9 @@ export type P = [number, number]
 
 // Turn latitude and longitude into metres from the middle of the map (y grows downwards, like a screen).
 const LAT = 40.73, LON = -73.95, M = 111320
-export const toXY = (lat: number, lon: number): P =>
-  [Math.round((lon - LON) * M * Math.cos((LAT * Math.PI) / 180)), Math.round((LAT - lat) * M)]
+export const mapAround = (midLat: number, midLon: number) => (lat: number, lon: number): P =>
+  [Math.round((lon - midLon) * M * Math.cos((midLat * Math.PI) / 180)), Math.round((midLat - lat) * M)]
+export const toXY = mapAround(LAT, LON)
 
 /** Drop points that are within `tolerance` metres of a straight line. */
 export function simplify(p: P[], tolerance: number): P[] {

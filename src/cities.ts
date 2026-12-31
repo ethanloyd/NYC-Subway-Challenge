@@ -1,0 +1,92 @@
+// What's different about each city. The rules, the map and the clock are the same everywhere.
+import { CHALLENGES, type Challenge } from './challenges.ts'
+import { ladderOf, PAST, RECORD, type PastRecord, type Rung } from './records.ts'
+
+export interface City {
+  id: string
+  name: string
+  /** Where its files are, inside the data folder. New York came first, so its files sit at the top. */
+  folder: string
+  /** What the full challenge asks for, such as "Ride the whole subway". */
+  whole: string
+  /** When a run at the full challenge usually sets off, in seconds after midnight. */
+  start: number
+  /** A good first station: the end of one line, so there's only one way to go. */
+  first: string
+  challenges: Challenge[]
+  /** The time to beat, in seconds, and the runs on the leaderboard, fastest first. */
+  record: number
+  ladder: Rung[]
+  /** The small print under the leaderboard and the map. Written by us, so it's safe to use as HTML. */
+  aboutRecords: string
+  aboutData: string
+  /** The credit on the picture you can share. */
+  credit: string
+  /** Where trains turn round without ending their trip, as Chicago's do downtown. */
+  loop?: string
+  /** Shown in the guide when some of the trains aren't quite as recorded. */
+  note?: string
+}
+
+const time = (h: number, m: number, s = 0) => h * 3600 + m * 60 + s
+const timed: Challenge[] = CHALLENGES.filter(c => c.id === 'full' || c.limit)
+const line = (id: string, name: string, routes: string[]): Challenge => ({ id, name: `All of the ${name} Line`, routes })
+const run = (year: number, who: string, seconds: number): PastRecord => ({ year, who, seconds })
+
+// Both from https://www.transitruns.org, checked on December 31, 2026.
+const BOSTON = [
+  run(2026, 'samcwestby', time(7, 5, 25)),
+  run(2026, 'liverdood00', time(7, 10, 10)),
+  run(2026, 'Guillermo Peralta and Thiago Piovan', time(7, 12, 41)),
+  run(2026, 'Scoredplane45', time(7, 20, 35)),
+  run(2025, 'aquaticpotato and deltatug2', time(7, 21, 11)),
+  run(2024, 'Asa and Tris', time(7, 31, 25)),
+  run(2025, 'Blathers', time(7, 41, 53)),
+  run(2025, 'cpma213', time(8, 17, 11)),
+  run(2024, 'blair, cat and snow', time(9, 8, 52)),
+  run(2024, 'Heshan de Silva-Weeramuni', time(9, 47, 34)),
+]
+const CHICAGO = [
+  run(2026, 'Alex Swan and Robert Szot', time(8, 17, 53)),
+  run(2026, 'BxM11', time(8, 20, 39)),
+  run(2016, 'David Barber', time(8, 47, 58)),
+  run(2016, 'Jack Brandtman', time(8, 51, 30)),
+  run(2025, 'manningwu', time(8, 56, 31)),
+  run(2012, 'Adham Fisher', time(8, 56, 33)),
+  run(2025, 'Joabe Barbosa, James Barbosa and Matthew Plese', time(8, 58, 55)),
+  run(2025, 'Ryan Hogan', time(9, 1, 5)),
+  run(2013, 'Anton Karpovich', time(9, 8, 13)),
+  run(2012, 'Tracy Swartz', time(9, 17, 59)),
+]
+const TRANSIT_RUNS = 'Some of the fastest runs on <a href="https://www.transitruns.org">TransitRuns</a>, as of December 2026. Stations have opened and closed over the years, so older times aren\'t an exact match. This isn\'t an official ranking.'
+const STREETS = 'Streets and water © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps.'
+
+export const CITIES: City[] = [
+  {
+    id: 'nyc', name: 'New York', folder: '', whole: 'Ride the whole subway', first: 'Flushing-Main St',
+    start: 2 * 3600, // about when recent record attempts set off from the Rockaways
+    challenges: CHALLENGES, record: RECORD, ladder: ladderOf(PAST, 472),
+    aboutRecords: 'Earlier records had more or fewer stations, so their times are scaled to 472: real time × 472 ÷ stations. History from <a href="https://en.wikipedia.org/wiki/Subway_Challenge">Wikipedia</a>. This isn\'t an official ranking.',
+    aboutData: 'Train times from <a href="https://subwaydata.nyc">subwaydata.nyc</a>. Streets © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps. Land from NYC City Planning, GSHHG and the US Census. A replay, not live. Not affiliated with the MTA.',
+    credit: 'Trains: subwaydata.nyc. Streets © OpenStreetMap contributors. Not affiliated with the MTA.',
+  },
+  {
+    id: 'boston', name: 'Boston', folder: 'boston/', whole: 'Ride the whole T', first: 'Wonderland', start: 5 * 3600,
+    challenges: [...timed,
+      line('red', 'Red', ['Red']), line('orange', 'Orange', ['Orange']), line('blue', 'Blue', ['Blue']),
+      line('green', 'Green', ['Green-B', 'Green-C', 'Green-D', 'Green-E'])],
+    record: BOSTON[0].seconds, ladder: ladderOf(BOSTON), aboutRecords: TRANSIT_RUNS,
+    aboutData: `Train times and map data provided by <a href="https://www.mbta.com/developers/mbta-performance">MassDOT and the MBTA</a>. ${STREETS} A replay, not live. Not affiliated with the MBTA.`,
+    credit: 'Data provided by MassDOT. Streets © OpenStreetMap contributors. Not affiliated with the MBTA.',
+  },
+  {
+    id: 'chicago', name: 'Chicago', folder: 'chicago/', whole: 'Ride the whole "L"', first: '95th/Dan Ryan', start: 5 * 3600, loop: 'the Loop',
+    challenges: [...timed,
+      line('red', 'Red', ['Red']), line('blue', 'Blue', ['Blue']), line('brown', 'Brown', ['Brn']), line('green', 'Green', ['G']),
+      line('orange', 'Orange', ['Org']), line('pink', 'Pink', ['Pink'])],
+    record: CHICAGO[0].seconds, ladder: ladderOf(CHICAGO), aboutRecords: TRANSIT_RUNS,
+    aboutData: `Data provided by Chicago Transit Authority. Train arrivals recorded by <a href="https://chicago-lamp.com">Chicago LAMP</a>. ${STREETS} A replay, not live. Not affiliated with the CTA.`,
+    note: 'Chicago\'s recorded times are within about a minute. First and last stops are worked out from the timetable, and the Yellow Line isn\'t recorded, so it runs to its timetable.',
+    credit: 'Data provided by Chicago Transit Authority. Streets © OpenStreetMap contributors. Not affiliated with the CTA.',
+  },
+]

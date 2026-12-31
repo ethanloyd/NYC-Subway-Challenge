@@ -1,7 +1,8 @@
 // Past Subway Challenge records, from https://en.wikipedia.org/wiki/Subway_Challenge
 // The subway had a different number of stations each time, so times are scaled to be comparable.
 
-export interface PastRecord { year: number; who: string; stations: number; seconds: number }
+export interface PastRecord { year: number; who: string; /** Left out when nobody wrote it down. */ stations?: number; seconds: number }
+export type Rung = PastRecord & { /** The time after allowing for the number of stations. */ scaled: number }
 
 const time = (h: number, m: number, s = 0) => h * 3600 + m * 60 + s
 export const PAST: PastRecord[] = [
@@ -22,13 +23,15 @@ export const PAST: PastRecord[] = [
 export const RECORD = PAST.at(-1)!.seconds
 
 /** The same pace over today's number of stations. */
-export const scaled = (r: PastRecord, stations = 472) => (r.seconds * stations) / r.stations
+export const scaled = (r: PastRecord, stations = 472) => (r.seconds * stations) / (r.stations ?? stations)
 
 /** Fastest first. */
-export const LADDER = PAST.map(r => ({ ...r, scaled: scaled(r) })).sort((a, b) => a.scaled - b.scaled)
+export const ladderOf = (past: PastRecord[], stations?: number): Rung[] =>
+  past.map(r => ({ ...r, scaled: stations ? scaled(r, stations) : r.seconds })).sort((a, b) => a.scaled - b.scaled)
+export const LADDER = ladderOf(PAST, 472)
 
 /** Where a time would come among the past records, 1 being the best. */
-export const placeOf = (seconds: number) => 1 + LADDER.filter(r => r.scaled <= seconds).length
+export const placeOf = (seconds: number, ladder = LADDER) => 1 + ladder.filter(r => r.scaled <= seconds).length
 
 export const ordinal = (n: number) =>
   `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
