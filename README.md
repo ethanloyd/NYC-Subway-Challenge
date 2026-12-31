@@ -1,6 +1,6 @@
 # NYC Subway Challenge
 
-A Subway Challenge game played on a sped-up replay of one real day of trains, in New York, Boston and Chicago.
+A Subway Challenge game played on a sped-up replay of one real day of trains, in New York and Boston. Chicago is built but not published yet: we're waiting on permission to use its data.
 
     npm install
     npm run data                 # download and shrink the last 7 days (needs curl, tar and unzip)
