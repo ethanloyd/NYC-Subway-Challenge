@@ -30,9 +30,23 @@ header p:empty { display: none }
 button, select { font: inherit; font-weight: 600; min-height: 44px; border-radius: 8px; cursor: pointer }
 :focus-visible { outline: 3px solid #2b7de9; outline-offset: 2px }
 #zoom { grid-area: 1 / 1; align-self: start; justify-self: end; display: grid; gap: 8px; padding: calc(16px + var(--top)) calc(16px + var(--right)) 16px 16px }
-#zoom button, #close { width: 44px; font-size: 22px; line-height: 1; background: var(--card); color: var(--ink); border: 1px solid var(--edge) }
+#zoom #rank { width: auto; min-width: 44px; padding: 5px 4px; font-size: 13px; line-height: 1.1 }
+#rank svg { display: block; width: 24px; height: 24px; margin: 0 auto; fill: currentColor }
+#place:empty { display: none }
+#zoom { justify-items: end }
+#zoom button, #close, #ranks-close { width: 44px; font-size: 22px; line-height: 1; background: var(--card); color: var(--ink); border: 1px solid var(--edge) }
 #board { grid-area: 1 / 1; align-self: end; justify-self: start; position: relative; width: min(380px, 100% - 32px); margin: 16px; padding: 16px; max-height: 60%; overflow-y: auto; background: var(--card); border: 1px solid var(--edge); border-radius: 12px }
-#close { position: absolute; top: 10px; right: 10px }
+#ranks { width: min(460px, 100% - 32px); max-height: calc(100% - 32px); padding: 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); color: var(--ink) }
+#ranks::backdrop { background: rgb(0 0 0 / 0.5) }
+#ranks p { margin: 6px 0 10px; font-size: 14px; color: var(--soft) }
+#ranks #ranks-note { margin-right: 48px; font-size: 16px; color: var(--ink) }
+#ranks a { color: inherit }
+.rung { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 5px 8px; font-variant-numeric: tabular-nums }
+.rung small { display: block; font-size: 13px; color: var(--soft) }
+.rung > b, .rung time { font-weight: 700 }
+.rung.you { background: #ffd400; color: #16181d; border-radius: 8px }
+.rung.you small { color: inherit }
+#close, #ranks-close { position: absolute; top: 10px; right: 10px }
 h2 { margin: 0 48px 0 0; font-size: 21px; line-height: 1.2 }
 #board p { margin: 4px 48px 8px 0; color: var(--soft); font-size: 15px }
 #lines { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 }

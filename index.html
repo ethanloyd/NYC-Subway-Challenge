@@ -26,6 +26,10 @@
 <div id="zoom">
   <button id="in" aria-label="Zoom in">+</button>
   <button id="out" aria-label="Zoom out">−</button>
+  <button id="rank" aria-label="Leaderboard">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21v-7h6v7zM9 21V8h6v13zM15 21v-4h6v4z"/></svg>
+    <span id="place"></span>
+  </button>
 </div>
 <section id="board" hidden>
   <button id="close" aria-label="Close station">×</button>
@@ -36,6 +40,13 @@
   <ol id="next"></ol>
   <div id="actions"></div>
 </section>
+<dialog id="ranks" aria-labelledby="ranks-title">
+  <button id="ranks-close" aria-label="Close leaderboard">×</button>
+  <h2 id="ranks-title">Leaderboard</h2>
+  <p id="ranks-note"></p>
+  <ol id="ladder"></ol>
+  <p>Earlier records had more or fewer stations, so their times are scaled to 472: real time × 472 ÷ stations. History from <a href="https://en.wikipedia.org/wiki/Subway_Challenge">Wikipedia</a>. This isn't an official ranking.</p>
+</dialog>
 <footer>
   <button id="play">Pause</button>
   <button id="undo">Undo</button>

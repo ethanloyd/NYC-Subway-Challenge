@@ -1,3 +1,4 @@
+import { LADDER, ordinal, placeOf, RECORD } from './records.ts'
 import '@fontsource/archivo/latin-400.css'
 import '@fontsource/archivo/latin-600.css'
 import '@fontsource/archivo/latin-800.css'
@@ -16,8 +17,8 @@ const canvas = $<HTMLCanvasElement>('map')
 const ctx = canvas.getContext('2d')!
 const START = 2 * 3600 // 2 AM, about when recent record attempts set off from the Rockaways
 const MIDNIGHT = 24 * 3600 // the latest a run can start; the recording goes on into the next day
-const RECORD = 21 * 3600 + 14 * 60 + 42
-const SAVE = 'subway-run'
+const SAVE = 'subway-run', BEST = 'subway-best'
+const WARMUP = 1800 // seconds of a run before its pace means much
 
 // The website reads the files next to it. The phone apps read the website's, to get new days, and
 // fall back to the copy inside the app when there's no internet.
@@ -107,6 +108,7 @@ function draw() {
   $('clock').textContent = clockText(time)
   $('day').textContent = run ? `${lengthText(elapsed())} / ${lengthText(RECORD)} record` : ''
   if (run) showPace(seen.size)
+  showPlace(seen.size)
   $('count').hidden = !run
   $('done').textContent = String(seen.size)
   $('total').textContent = String(total)
@@ -127,6 +129,48 @@ function showPace(done: number) {
   pace.dataset.text = words
   pace.replaceChildren(make('b', words), ...(against ? [' ', make('i', '', 'mark'), against] : []))
 }
+
+// ---- the leaderboard ----
+/** Your finishing time, or what it will be if you keep this pace. null until there's enough to go on. */
+function forecast(done: number): number | null {
+  const spent = elapsed()
+  if (!run || !done || (done < total && spent < WARMUP)) return null
+  return (spent / done) * total
+}
+
+/** Your quickest finished run on this device. */
+const best = () => { try { return +(localStorage.getItem(BEST) ?? 0) || null } catch { return null } }
+
+function showPlace(done: number) {
+  const pace = forecast(done), text = pace === null ? '' : ordinal(placeOf(pace))
+  if ($('place').textContent !== text) $('place').textContent = text
+}
+
+function showLadder() {
+  const done = visitedNow().size, pace = forecast(done), finished = run !== null && done === total, top = best()
+  type Rung = { who: string; detail: string; seconds: number; you?: boolean }
+  const rungs: Rung[] = LADDER.map(r => ({ who: r.who, detail: `${r.year}: ${lengthText(r.seconds)} for ${r.stations} stations`, seconds: r.scaled }))
+  if (pace !== null) rungs.push({ who: 'You', detail: finished ? 'This run' : 'This run, if you keep up this pace', seconds: pace, you: true })
+  if (top !== null && !(finished && Math.round(pace!) === top)) rungs.push({ who: 'Your best', detail: 'Finished run', seconds: top, you: true })
+  rungs.sort((a, b) => a.seconds - b.seconds)
+  const next = pace === null ? null : LADDER.findLast(r => r.scaled <= pace)
+  $('ranks-note').textContent = pace === null
+    ? run ? 'Your place appears half an hour into your run.' : 'Start a run to see where you\'d place.'
+    : `${finished ? 'You finished in' : 'You\'re on pace for'} ${ordinal(placeOf(pace))} place. ${next ? `Next to beat: ${next.who}, ${lengthText(pace - next.scaled)} faster.` : 'Nobody has been faster!'}`
+  let place = 0
+  $('ladder').replaceChildren(...rungs.map(r => {
+    const extra = r.who === 'Your best' && pace !== null // only one of your rows takes a place
+    if (!extra) place++
+    const li = make('li', '', r.you ? 'rung you' : 'rung')
+    li.append(make('b', extra ? '★' : String(place)), label(r.who, r.detail), make('time', lengthText(r.seconds)))
+    return li
+  }))
+  $<HTMLDialogElement>('ranks').showModal()
+  $('ladder').querySelector('.you')?.scrollIntoView({ block: 'nearest' })
+}
+$('rank').onclick = showLadder
+$('ranks-close').onclick = () => $<HTMLDialogElement>('ranks').close()
+$('ranks').onclick = e => { if (e.target === $('ranks')) $<HTMLDialogElement>('ranks').close() } // a tap outside the box
 
 /** Where you are on foot, somewhere along the route. */
 function walkerAt(): { x: number; y: number } {
@@ -449,6 +493,10 @@ function settle() {
   if (run) {
     time = run.time
     picked = stations[run.station].group
+    if (run.visited.size === total) {
+      const took = Math.round(run.time - run.boarded!)
+      try { if (took < (best() ?? Infinity)) localStorage.setItem(BEST, String(took)) } catch { /* private browsing */ }
+    }
   } else moveTo(Math.min(time, MIDNIGHT))
   document.body.classList.toggle('running', run !== null)
   save()
@@ -569,7 +617,7 @@ function showBoard() {
     const took = run.boarded === null ? 0 : run.time - run.boarded
     const trains = done ? [] : catchable(world, run, listed + 1, only === null ? undefined : trip => trips[trip].letter === only)
     note = done
-      ? `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : 'The record is 21h 14m.'}`
+      ? `All ${total} stations in ${lengthText(took)}. ${took < RECORD ? 'You beat the record of 21h 14m!' : `That's ${ordinal(placeOf(took))} on the leaderboard.`}`
       : trains.length ? `You are here and the clock is paused. ${only ? `Showing only the ${only}:` : 'Pick a train, or tap a line to see only its trains:'}` : only ? `No more ${only} trains here in this recording.` : 'No more trains in this recording. Undo to try another way.'
     rows = trains.slice(0, listed).map(d => {
       const t = trips[d.trip], n = newStations(world, run!, d.trip, d.stop, t.stops.length - 1).size
@@ -938,7 +986,7 @@ async function start() {
 
   let before = performance.now(), boardAt = 0
   const frame = (now: number) => {
-    if (playing) {
+    if (playing && !$<HTMLDialogElement>('ranks').open) { // the leaderboard stops the clock
       const stop = run ? endOfDay : MIDNIGHT
       moveTo(Math.min(stop, time + (Math.min(now - before, 250) / 1000) * speed))
       if (time >= stop) setPlaying(false)
