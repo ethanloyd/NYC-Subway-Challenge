@@ -9,12 +9,16 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "data:boston": "node tools/prepare-city.ts boston",
+    "data:chicago": "node tools/prepare-city.ts chicago"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",
     "@types/node": "^26.6.12",
     "@types/topojson-client": "^3.1.5",
+    "hyparquet": "^1.35.4",
+    "hyparquet-compressors": "^1.1.6",
     "polygon-clipping": "^0.15.7",
     "topojson-client": "^3.1.0",
     "typescript": "^7.1.2",

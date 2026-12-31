@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>NYC Subway Challenge</title>
-<meta name="claude:search" content="A subway puzzle game on a map of New York City, using the real trains from recorded days, sped up. Start at any station, pick a train, choose where to get off, and try to stop at all 472 stations faster than the Subway Challenge record. The clock pauses at each choice. Colored trains on a map of land and water with a dark control bar.">
+<meta name="claude:search" content="A subway puzzle game on maps of New York City, Boston and Chicago, using the real trains from recorded days, sped up. Start at any station, pick a train, choose where to get off, and try to stop at all the stations faster than the Subway Challenge record. The clock pauses at each choice. Colored trains on a map of land and water with a dark control bar.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="/src/style.css">
 </head>
@@ -20,6 +20,7 @@
     </div>
     <p id="pace"></p>
   </div>
+  <select id="where" class="choose" aria-label="City" hidden></select>
   <select id="what" class="choose" aria-label="Challenge" hidden></select>
   <select id="pick" class="choose" aria-label="Day to play" hidden></select>
   <p id="say" role="status"></p>
@@ -47,7 +48,7 @@
   <h2 id="ranks-title">Leaderboard</h2>
   <p id="ranks-note"></p>
   <ol id="ladder"></ol>
-  <p id="ranks-about">Earlier records had more or fewer stations, so their times are scaled to 472: real time × 472 ÷ stations. History from <a href="https://en.wikipedia.org/wiki/Subway_Challenge">Wikipedia</a>. This isn't an official ranking.</p>
+  <p id="ranks-about"></p>
 </dialog>
 <dialog id="recap" aria-labelledby="recap-title">
   <button id="recap-close" class="close" aria-label="Close recap">×</button>
@@ -64,13 +65,14 @@
 <dialog id="guide" aria-labelledby="guide-title">
   <button id="guide-close" class="close" aria-label="Close guide">×</button>
   <h2 id="guide-title">Ride the whole subway</h2>
-  <p>These are real trains from a real day in New York, sped up. Collect stations as fast as you can.</p>
+  <p id="guide-about"></p>
   <ol>
     <li><b>1</b><span>Tap a station on the map, then <strong>Start here</strong>.</span></li>
     <li><b>2</b><span>Pick a train, then where to get off. <strong class="gain">+5</strong> means 5 new stations.</span></li>
     <li><b>3</b><span>Every station your train stops at is yours, and turns yellow. Skipped stations don't count.</span></li>
   </ol>
   <p>Take your time. The clock stops whenever you have a choice to make, and you can always undo.</p>
+  <p id="guide-note" hidden></p>
   <button id="guide-short" class="main">Try a 1 hour challenge</button>
   <button id="guide-full" class="other">Explore the map first</button>
 </dialog>
@@ -103,7 +105,7 @@
       <option value="300">300x</option>
     </select>
   </label>
-  <p>Train times from <a href="https://subwaydata.nyc">subwaydata.nyc</a>. Streets © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps. Land from NYC City Planning, GSHHG and the US Census. A replay, not live. Not affiliated with the MTA.</p>
+  <p id="data-about"></p>
 </footer>
 <script type="module" src="/src/main.ts"></script>
 </body>

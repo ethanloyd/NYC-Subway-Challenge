@@ -2,17 +2,23 @@
 
 Streets rarely change, so this only needs to run now and then. The result, data/walks.json, is kept with the code.
 Usage: npm run data, then: pip install pyarrow && python3 tools/prepare-walks.py
+For another city: npm run data:boston, then: python3 tools/prepare-walks.py boston
 """
-import concurrent.futures as cf, csv, heapq, json, math, os, struct
+import concurrent.futures as cf, csv, heapq, json, math, os, struct, sys
 from collections import defaultdict
 import pyarrow as pa, pyarrow.compute as pc, pyarrow.fs as fs, pyarrow.parquet as pq
 
+CITY = sys.argv[1] if len(sys.argv) > 1 else None
 BOX = (-74.06, 40.55, -73.70, 40.93)  # west, south, east, north. Staten Island isn't in the challenge.
+MIDDLE = (40.73, -73.95)              # the point the map is measured from, as in tools/geo.ts
+if CITY:
+    about = json.load(open('tools/cities.json'))[CITY]
+    BOX, MIDDLE = about['box'], about['centre']
 PACE = 1.3          # metres a second: a brisk walk
 PLATFORMS = 180     # seconds to get out of one station and down to the next platform
 FARTHEST = 2200     # metres along the streets, about half an hour
 SNAP = 250          # metres from a station to the nearest walkable corner
-CACHE = '.cache/streets.parquet'
+CACHE = f'.cache/{CITY}/streets.parquet' if CITY else '.cache/streets.parquet'
 WALKABLE = {'footway', 'residential', 'unclassified', 'secondary', 'tertiary', 'primary', 'living_street',
             'pedestrian', 'steps', 'path', 'service', 'unknown', 'track'}  # not motorways, trunk roads or bike paths
 
@@ -49,7 +55,7 @@ def download():
 
 
 def metres(lon, lat):  # the same sums as tools/geo.ts
-    return (lon + 73.95) * 111320 * math.cos(math.radians(40.73)), (40.73 - lat) * 111320
+    return (lon - MIDDLE[1]) * 111320 * math.cos(math.radians(MIDDLE[0])), (MIDDLE[0] - lat) * 111320
 
 
 def may_walk(rules):
@@ -143,14 +149,17 @@ def main():
     network = main_network(joins)
     print(len(network), 'corners in the main network, of', len(joins))
 
-    names = json.load(open('public/data/stations.json'))  # name, x, y, group, official number
-    ids = [r['stop_id'] for r in csv.DictReader(open('.cache/gtfs/stops.txt', encoding='utf-8-sig')) if r['location_type'] == '1'][:len(names)]  # Staten Island comes last, and isn't in the game
+    names = json.load(open(f'public/data/{CITY}/stations.json' if CITY else 'public/data/stations.json'))  # name, x, y, group, official number
+    if CITY:
+        ids = json.load(open(f'.cache/{CITY}/ids.json'))
+    else:
+        ids = [r['stop_id'] for r in csv.DictReader(open('.cache/gtfs/stops.txt', encoding='utf-8-sig')) if r['location_type'] == '1'][:len(names)]  # Staten Island comes last, and isn't in the game
     grid = defaultdict(list)
     for c in network & street:
         grid[int(spots[c][0] // SNAP), int(spots[c][1] // SNAP)].append(c)
     # A station has several entrances and we only know its middle, so allow every corner close to it.
     doors = {}
-    for i, (name, x, y, _, credit) in enumerate(names):
+    for i, (name, x, y, _, credit, *_) in enumerate(names):
         if not credit:
             continue
         near = [(math.dist(spots[c], (x, y)), c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in grid[int(x // SNAP) + a, int(y // SNAP) + b]]
@@ -200,7 +209,9 @@ def main():
         both = (j, i) in found
         flat = [round(v) for p in simplify(path) for v in p]
         rows.append([ids[i], ids[j], round(d / PACE + PLATFORMS), 1 if both else 0, flat])
-    with open('data/walks.json', 'w') as f:
+    if CITY:
+        os.makedirs(f'data/{CITY}', exist_ok=True)
+    with open(f'data/{CITY}/walks.json' if CITY else 'data/walks.json', 'w') as f:
         f.write('[\n' + ',\n'.join(json.dumps(r, separators=(',', ':')) for r in rows) + '\n]\n')
     print(len(rows), 'walks saved')
 
