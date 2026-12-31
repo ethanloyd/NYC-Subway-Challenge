@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDepartures, catchable, lengthText, newStations, play, type Move, type World } from '../src/run.ts'
+import { buildDepartures, catchable, lead, leadText, lengthText, newStations, play, type Move, type World } from '../src/run.ts'
 
 // A tiny subway. Stations 0-1-2-3 on a line, and 4 is joined to 2 by a passage.
 // 5 is on Staten Island. 3 and 6 are two halves of one official station.
@@ -75,4 +75,13 @@ describe('walking', () => {
     expect(() => play(world, [start, ride(0, 0, 2), { kind: 'walk', to: 0 }])).toThrow('too far')
     expect(() => play(world, [{ ...start, station: 1 }, walk])).toThrow('starts with a train')
   })
+})
+
+describe('record pace', () => {
+  it('compares with a steady run at the record', () => {
+    expect(lead(236, 472, 36000, 72000)).toBe(0) // half the stations in half the time
+    expect(leadText(lead(236, 472, 32400, 72000))).toBe('1h 00m ahead of')
+    expect(leadText(lead(118, 472, 18720, 72000))).toBe('12m behind')
+  })
+  it('calls a gap of less than one station level', () => expect(leadText(-179)).toBe('Level with'))
 })

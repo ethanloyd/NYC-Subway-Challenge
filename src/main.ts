@@ -3,7 +3,7 @@ import '@fontsource/archivo/latin-600.css'
 import '@fontsource/archivo/latin-800.css'
 import type { Stop } from './clean.ts'
 import { clockText, whereIs } from './replay.ts'
-import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World } from './run.ts'
+import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, lead, leadText } from './run.ts'
 
 type XY = [number, number]
 interface Station { name: string; x: number; y: number; group: number; credit: number }
@@ -104,12 +104,27 @@ function draw() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   if (walking) drawWalker()
   $('clock').textContent = clockText(time)
-  $('day').textContent = run ? `${lengthText(elapsed())} so far` : ''
+  $('day').textContent = run ? `${lengthText(elapsed())} / ${lengthText(RECORD)} record` : ''
+  if (run) showPace(seen.size)
   $('count').hidden = !run
   $('done').textContent = String(seen.size)
   $('total').textContent = String(total)
   $<HTMLProgressElement>('share').value = seen.size
   $<HTMLProgressElement>('share').max = total
+}
+
+/** How you're doing against the record. The mark on the bar is where a steady record run would be by now. */
+function showPace(done: number) {
+  const spent = elapsed(), pace = $('pace')
+  $('mark').style.left = `${Math.min(1, spent / RECORD) * 100}%`
+  let words: string, against = ''
+  if (!spent) words = 'Starts with your first train'
+  else if (done === total) words = spent < RECORD ? `Record beaten by ${lengthText(RECORD - spent)}!` : `${lengthText(spent - RECORD)} over the record`
+  else if (spent >= RECORD) words = `${lengthText(spent - RECORD)} past the record`
+  else [words, against] = [leadText(lead(done, total, spent, RECORD)), 'record pace']
+  if (pace.dataset.text === words) return // this runs on every frame
+  pace.dataset.text = words
+  pace.replaceChildren(make('b', words), ...(against ? [' ', make('i', '', 'mark'), against] : []))
 }
 
 /** Where you are on foot, somewhere along the route. */
@@ -595,11 +610,11 @@ function keepInView(s: Station, always = false) {
   const panel = $('board'), [sx, sy] = toScreen(s.x, s.y)
   const wide = width > 700
   const beside = !panel.hidden && panel.offsetLeft > 100 // a phone on its side: the panel is on the right
+  const top = document.querySelector('header')!, below = top.offsetTop + top.offsetHeight
   const cx = beside ? panel.offsetLeft / 2 : wide ? width / 2 + 100 : width / 2
-  const cy = beside ? height * 0.7 : panel.hidden || wide ? height / 2 : Math.max(120, panel.offsetTop / 2 + 40)
+  const cy = beside ? (below + height) / 2 : panel.hidden || wide ? height / 2 : (below + panel.offsetTop) / 2
   const hidden = !panel.hidden && sy > panel.offsetTop - 30 && sx > panel.offsetLeft - 20 && sx < panel.offsetLeft + panel.offsetWidth + 20
-  const top = document.querySelector('header')!
-  const underClock = sx < top.offsetLeft + top.offsetWidth + 15 && sy < top.offsetTop + top.offsetHeight + 15
+  const underClock = sx < top.offsetLeft + top.offsetWidth + 15 && sy < below + 15
   const outside = sx < 30 || sx > width - 30 || sy < 110 || sy > height - 30
   if (!hidden && !outside && !underClock && !always) return
   midX = s.x - (cx - width / 2) / scale

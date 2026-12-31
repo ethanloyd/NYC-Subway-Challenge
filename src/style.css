@@ -18,6 +18,12 @@ header p:empty { display: none }
 #share::-webkit-progress-bar { background: var(--edge) }
 #share::-webkit-progress-value { background: #ffd400 }
 #share::-moz-progress-bar { background: #ffd400 }
+#race { position: relative }
+.mark { display: inline-block; width: 4px; height: 14px; border-radius: 2px; background: var(--ink) }
+#mark { position: absolute; top: -3px; margin-left: -2px }
+#count #pace { margin: 0; font-size: 14px; line-height: 1.4; font-weight: 400 }
+#pace .mark { height: 11px; margin: 0 3px 0 2px; vertical-align: -1px }
+#count #pace b { font-size: inherit; font-weight: 700 }
 #say { max-width: 260px; font-size: 14px }
 #pick { margin: 4px 0 0 -4px; max-width: 100%; background: var(--card); color: var(--ink); border: 1px solid var(--edge); pointer-events: auto }
 .running #pick { display: none }

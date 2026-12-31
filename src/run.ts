@@ -124,3 +124,14 @@ export function lengthText(seconds: number): string {
   const m = Math.floor(seconds / 60)
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
 }
+
+/** How a run compares with the record, in seconds: above zero is ahead. Nobody has published how many
+ *  stations the record had at each hour, so this assumes it collected them at a steady rate. */
+export const lead = (done: number, total: number, elapsed: number, record: number): number =>
+  (done / total) * record - elapsed
+
+/** The lead in words, such as "12m behind". A station is worth about 3 minutes, so less than that is even. */
+export function leadText(seconds: number): string {
+  if (Math.abs(seconds) < 180) return 'Level with'
+  return `${lengthText(Math.abs(seconds))} ${seconds > 0 ? 'ahead of' : 'behind'}`
+}
