@@ -1,14 +1,11 @@
 # A trial: record Washington's Metro all day, then rebuild the trains that ran.
 # GitHub stops any job after 6 hours, so five jobs take turns. Each one waits for the last.
-# The day's end starts the next day, because GitHub's timer can run hours late.
 # The results are attached to each run on the Actions page. Nothing goes into the game yet.
 # It needs a free WMATA key, saved on GitHub as a secret called WMATA_KEY.
 name: Record Washington (trial)
 
 on:
   schedule:
-    # A backup, in case the chain breaks. If a recording is already running, this one waits for
-    # it, and is then replaced by the next day's run.
     # Trains run from about 4:54 AM, and as late as 3:15 AM on Friday and Saturday nights.
     - cron: '20 4 * * *'
       timezone: America/New_York
@@ -31,13 +28,11 @@ jobs:
     timeout-minutes: 358
     outputs:
       go: ${{ steps.trial.outputs.go }}
-      began: ${{ steps.trial.outputs.began }}
     steps:
       - id: trial
         env:
           WMATA_KEY: ${{ secrets.WMATA_KEY }}
         run: |
-          echo "began=$(date +%s)" >> "$GITHUB_OUTPUT"
           if [[ "$(date +%F)" > "$LAST_DAY" ]]; then echo "The trial is over."; exit; fi
           if [[ -z "$WMATA_KEY" ]]; then echo "::error::There is no WMATA_KEY secret yet."; exit 1; fi
           echo "go=yes" >> "$GITHUB_OUTPUT"
@@ -114,26 +109,6 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: night, path: night.jsonl.gz, retention-days: 7 }
-
-  # Start the next day. Cancelling a run, or disabling the workflow, breaks the chain.
-  next-day:
-    needs: [early, night]
-    if: ${{ !cancelled() && needs.early.outputs.go }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          BEGAN: ${{ needs.early.outputs.began }}
-        run: |
-          # A day that ended within 3 hours went wrong, and restarting it at once could loop forever.
-          if (( $(date +%s) - BEGAN < 3 * 3600 )); then
-            echo "Too short to be a real day. Leaving the restart to the timer."
-          else
-            gh workflow run record-dc.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
-          fi
 
   rebuild:
     needs: [early, morning, afternoon, evening, night]
