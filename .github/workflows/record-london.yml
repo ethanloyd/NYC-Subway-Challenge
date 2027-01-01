@@ -1,0 +1,92 @@
+# A trial: record London's Tube all day, then rebuild the trains that ran.
+# GitHub stops any job after 6 hours, so four jobs take turns. Each one waits for the last.
+# The results are attached to each run on the Actions page. Nothing goes into the game yet.
+name: Record London (trial)
+
+on:
+  schedule:
+    # The Tube is closed at this hour most nights, so a late start usually costs nothing.
+    - cron: '17 3 * * *'
+      timezone: Europe/London
+  workflow_dispatch: # adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: record-london
+  cancel-in-progress: false
+
+env:
+  LAST_DAY: '2027-01-10' # the trial stops itself after this day
+
+jobs:
+  early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    outputs:
+      go: ${{ steps.trial.outputs.go }}
+    steps:
+      - id: trial
+        run: |
+          if [[ "$(date +%F)" > "$LAST_DAY" ]]; then echo "The trial is over."; else echo "go=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.trial.outputs.go
+        uses: actions/checkout@v7
+      - if: steps.trial.outputs.go
+        run: python3 -m unittest discover -s test
+      - if: steps.trial.outputs.go
+        run: python3 tools/record_london.py early.jsonl.gz 09:00
+      - if: ${{ !cancelled() && steps.trial.outputs.go }}
+        uses: actions/upload-artifact@v7
+        with: { name: early, path: early.jsonl.gz, retention-days: 7 }
+
+  morning:
+    needs: early
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/record_london.py morning.jsonl.gz 14:45
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: morning, path: morning.jsonl.gz, retention-days: 7 }
+
+  afternoon:
+    needs: [early, morning]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/record_london.py afternoon.jsonl.gz 20:30
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: afternoon, path: afternoon.jsonl.gz, retention-days: 7 }
+
+  night:
+    needs: [early, afternoon]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/record_london.py night.jsonl.gz 02:15
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: night, path: night.jsonl.gz, retention-days: 7 }
+
+  rebuild:
+    needs: [early, morning, afternoon, night]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: parts, merge-multiple: true }
+      # The report shows up on the run's own page.
+      - run: python3 tools/rebuild_london.py london.json.gz parts/*.jsonl.gz | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with: { name: london-trains, path: london.json.gz, retention-days: 30 }
