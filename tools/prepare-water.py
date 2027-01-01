@@ -1,4 +1,4 @@
-"""Draws the water for Boston or Chicago: the sea, lakes and rivers, from OpenStreetMap by way of Overture Maps.
+"""Draws the water for a city outside New York: the sea, lakes and rivers, from OpenStreetMap by way of Overture Maps.
 
 Water rarely changes, so this only needs to run now and then. The result, data/<city>/land.json, is kept with the code.
 Usage: pip install pyarrow shapely && python3 tools/prepare-water.py boston

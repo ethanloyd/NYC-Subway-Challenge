@@ -32,5 +32,20 @@
       "Pink": ["Pk", "Pink Line"],
       "Y": ["Yl", "Yellow Line"]
     }
+  },
+  "dc": {
+    "zone": "America/New_York",
+    "centre": [38.90, -77.15],
+    "box": [-77.53, 38.73, -76.80, 39.16],
+    "map": "https://api.wmata.com/gtfs/rail-gtfs-static.zip",
+    "fewest": 700,
+    "routes": {
+      "RED": ["RD", "Red Line"],
+      "ORANGE": ["OR", "Orange Line"],
+      "SILVER": ["SV", "Silver Line"],
+      "BLUE": ["BL", "Blue Line"],
+      "YELLOW": ["YL", "Yellow Line"],
+      "GREEN": ["GR", "Green Line"]
+    }
   }
 }

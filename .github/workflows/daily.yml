@@ -39,6 +39,7 @@ jobs:
       # If Boston can't update, it keeps the days already on the website, and the rest carries on.
       # Chicago is ready too, but stays off the website until the CTA says a game may use its data.
       # The game only offers cities prepared here, so adding "npm run data:chicago" turns it on.
+      # Washington only has timetable trains until we record real ones, so it stays off too.
       - run: npm run data:boston
       - run: npm run build
       - uses: actions/configure-pages@v6

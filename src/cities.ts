@@ -33,7 +33,7 @@ const timed: Challenge[] = CHALLENGES.filter(c => c.id === 'full' || c.limit)
 const line = (id: string, name: string, routes: string[]): Challenge => ({ id, name: `All of the ${name} Line`, routes })
 const run = (year: number, who: string, seconds: number): PastRecord => ({ year, who, seconds })
 
-// Both from https://www.transitruns.org, checked on December 31, 2026.
+// All from https://www.transitruns.org, checked on December 31, 2026.
 const BOSTON = [
   run(2026, 'samcwestby', time(7, 5, 25)),
   run(2026, 'liverdood00', time(7, 10, 10)),
@@ -57,6 +57,18 @@ const CHICAGO = [
   run(2025, 'Ryan Hogan', time(9, 1, 5)),
   run(2013, 'Anton Karpovich', time(9, 8, 13)),
   run(2012, 'Tracy Swartz', time(9, 17, 59)),
+]
+const DC = [
+  run(2026, 'Mars Law', time(7, 18, 24)),
+  run(2026, 'Edan Goldenpine and Eoxygen', time(7, 21, 15)),
+  run(2026, 'Andrew Vo, Anthony Vo, Charlie Costa, Cole Thomsen and Josh Hirschfeld', time(7, 22, 23)),
+  run(2026, 'Michael Wolitz and Yordan Slanchev', time(7, 24, 2)),
+  run(2026, 'Derek Ano, Fredy Morales and James Shewan', time(7, 34, 7)),
+  run(2025, 'Airbus_737', time(7, 35, 40)),
+  run(2026, 'belupaxito', time(7, 36, 12)),
+  run(2026, 'Brett Warren and Martin Simpkins Jr', time(7, 37, 27)),
+  run(2025, 'Michael Rivera', time(7, 38, 32)),
+  run(2023, 'Zach Lincoln', time(7, 40, 5)),
 ]
 const TRANSIT_RUNS = 'Some of the fastest runs on <a href="https://www.transitruns.org">TransitRuns</a>, as of December 2026. Stations have opened and closed over the years, so older times aren\'t an exact match. This isn\'t an official ranking.'
 const STREETS = 'Streets and water © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps.'
@@ -88,5 +100,16 @@ export const CITIES: City[] = [
     aboutData: `Data provided by Chicago Transit Authority. Train arrivals recorded by <a href="https://chicago-lamp.com">Chicago LAMP</a>. ${STREETS} A replay, not live. Not affiliated with the CTA.`,
     note: 'Chicago\'s recorded times are within about a minute. First and last stops are worked out from the timetable, and the Yellow Line isn\'t recorded, so it runs to its timetable.',
     credit: 'Data provided by Chicago Transit Authority. Streets © OpenStreetMap contributors. Not affiliated with the CTA.',
+  },
+  {
+    id: 'dc', name: 'Washington, DC', folder: 'dc/', whole: 'Ride the whole Metro', first: 'Shady Grove', start: 5 * 3600,
+    challenges: [...timed,
+      line('red', 'Red', ['RED']), line('orange', 'Orange', ['ORANGE']), line('silver', 'Silver', ['SILVER']),
+      line('blue', 'Blue', ['BLUE']), line('yellow', 'Yellow', ['YELLOW']), line('green', 'Green', ['GREEN'])],
+    record: DC[0].seconds, ladder: ladderOf(DC), aboutRecords: TRANSIT_RUNS,
+    aboutData: `Train data from <a href="https://developer.wmata.com">WMATA</a>. ${STREETS} Not live. Not affiliated with WMATA.`,
+    // Take this out once the trains are recorded ones.
+    note: 'Washington\'s trains aren\'t recorded yet, so they all run exactly to the timetable.',
+    credit: 'Trains: WMATA. Streets © OpenStreetMap contributors. Not affiliated with WMATA.',
   },
 ]

@@ -1,6 +1,8 @@
-// Prepares Boston or Chicago: downloads the latest recorded days and shrinks them into files the game can load.
+// Prepares a city outside New York: downloads the latest recorded days and shrinks them into files the game can load.
 // Usage: npm run data:boston       the last 7 playable days
 //        npm run data:chicago -- 3 the last 3
+//        npm run data:dc           a test week that runs to the timetable, until we have recordings. Needs a free
+//                                  WMATA key in the WMATA_KEY environment variable. Never write the key in a file here.
 // New York has its own script, prepare-days.ts, because its recordings come in a different shape.
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -27,7 +29,8 @@ mkdirSync(cache, { recursive: true })
 /** Download a file unless we have it. `days` is how long a copy stays fresh. Returns false if it isn't there. */
 function fetch(url: string, file: string, days = Infinity): boolean {
   if (existsSync(file) && Date.now() - statSync(file).mtimeMs < days * 86400e3) return true
-  try { get(url, `${file}.partial`) } catch { return false }
+  const key = process.env.WMATA_KEY
+  try { get(url, `${file}.partial`, key && new URL(url).host === 'api.wmata.com' ? `api_key: ${key}` : undefined) } catch { return false }
   renameSync(`${file}.partial`, file) // only a complete file gets the real name
   return true
 }
@@ -35,7 +38,11 @@ function fetch(url: string, file: string, days = Infinity): boolean {
 async function prepare() {
   // ---- the official map ----
   if (!fetch(city.map, `${cache}/map.zip`, 1)) throw new Error('The station map did not download')
-  execFileSync('unzip', ['-qo', `${cache}/map.zip`, 'stops.txt', 'routes.txt', 'shapes.txt', 'transfers.txt', 'trips.txt', 'calendar.txt', 'calendar_dates.txt', '-d', cache])
+  // Washington has no calendar or transfers file, so unpack whichever of these are there.
+  const inside = execFileSync('unzip', ['-Z1', `${cache}/map.zip`], { encoding: 'utf8' }).split('\n')
+  const wantedFiles = ['stops.txt', 'routes.txt', 'shapes.txt', 'transfers.txt', 'trips.txt', 'calendar.txt', 'calendar_dates.txt'].filter(f => inside.includes(f))
+  execFileSync('unzip', ['-qo', `${cache}/map.zip`, ...wantedFiles, '-d', cache])
+  const optional = (f: string) => (wantedFiles.includes(f) ? csv(`${cache}/${f}`) : [])
   const stops = csv(`${cache}/stops.txt`), parentOf = new Map(stops.map(s => [s.stop_id, s.parent_station]))
   const planned = new Map(csv(`${cache}/trips.txt`).filter(t => city.routes[t.route_id]).map(t => [t.trip_id, t]))
   const colour = new Map(csv(`${cache}/routes.txt`).filter(r => city.routes[r.route_id]).map(r => [r.route_id, `#${r.route_color}`]))
@@ -61,7 +68,7 @@ async function prepare() {
   for (const s of stops) if (s.parent_station && (s.vehicle_type === '0' || s.vehicle_type === '1')) used.add(s.parent_station)
   let parents = stops.filter(s => used.has(s.stop_id)).sort((a, b) => (a.stop_id < b.stop_id ? -1 : 1))
   let index = new Map(parents.map((s, i) => [s.stop_id, i]))
-  if (parents.length < 100) throw new Error(`Only ${parents.length} stations, so the map must have changed`)
+  if (parents.length < 90) throw new Error(`Only ${parents.length} stations, so the map must have changed`)
 
   // ---- timetable trips, for filling gaps ----
   const patterns = new Map<string, Map<string, { plan: Plan; trips: number }>>()
@@ -77,10 +84,10 @@ async function prepare() {
     const all = [...found.values()], total = all.reduce((n, p) => n + p.trips, 0)
     return [route, all.filter(p => p.trips >= total * 0.03).map(p => p.plan)]
   }))
-  /** Chicago's recordings leave out the Yellow Line, so its trains run to the timetable. */
+  /** Trains that run to the timetable: Chicago's Yellow Line, which its recordings leave out, and for now all of Washington. */
   function timetabled(d: string, route: string): Trip[] {
     const day = d.replaceAll('-', ''), weekday = new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase()
-    const running = new Set(csv(`${cache}/calendar.txt`).filter(c => c[weekday] === '1' && c.start_date <= day && c.end_date >= day).map(c => c.service_id))
+    const running = new Set(optional('calendar.txt').filter(c => c[weekday] === '1' && c.start_date <= day && c.end_date >= day).map(c => c.service_id))
     for (const c of csv(`${cache}/calendar_dates.txt`)) if (c.date === day) c.exception_type === '1' ? running.add(c.service_id) : running.delete(c.service_id)
     return [...timetable].filter(([id]) => planned.get(id)!.route_id === route && running.has(planned.get(id)!.service_id))
       .map(([, list]): Trip => [route, flatten(cleanTrip(list.map(s => ({ station: index.get(parentOf.get(s.stop)!)!, arrive: s.time, depart: s.time + DWELL }))))])
@@ -111,7 +118,10 @@ async function prepare() {
       const route = String(list[0].route_id), raw = name === 'boston' ? addEnds(boston(list, midnight), plans.get(route) ?? []) : chicago(list, route, midnight)
       for (const part of splitTrip(cleanTrip(raw))) trips.push([route, flatten(part)])
     }
-    // Trains keep their place in the list from one build to the next, because saved runs remember them by number.
+    return inOrder(trips)
+  }
+  /** Trains keep their place in the list from one build to the next, because saved runs remember them by number. */
+  function inOrder(trips: Trip[]): Trip[] {
     return trips.sort((a, b) => a[1][1] + a[1][2] - b[1][1] - b[1][2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1][0] - b[1][0]))
   }
   /** Boston says when a train stopped, and when it set off towards the next station. */
@@ -133,11 +143,13 @@ async function prepare() {
     return fillTrip(seen, plans.get(route)!).map(s => ({ station: s.station, arrive: s.time, depart: s.time + DWELL }))
   }
 
-  const newest = addDays(new Date().toLocaleDateString('en-CA', { timeZone: city.zone }), -1)
+  const timetableOnly = name === 'dc' // until its trains are recorded
+  // Washington's timetable starts about now, so its test days are the coming ones.
+  const newest = addDays(new Date().toLocaleDateString('en-CA', { timeZone: city.zone }), timetableOnly ? wanted + 1 : -1)
   const days = new Map<string, Trip[]>()
   // One extra day at each end, and a few spare in case the newest isn't posted yet.
   for (let back = 0; days.size < wanted + 2 && back < wanted + 6; back++) {
-    const d = addDays(newest, -back), trips = await recordedOn(d)
+    const d = addDays(newest, -back), trips = timetableOnly ? inOrder(Object.keys(city.routes).flatMap(r => timetabled(d, r))) : await recordedOn(d)
     if (!trips) console.warn(`No recording for ${d}`)
     else if (trips.length < city.fewest) console.warn(`Skipping ${d}: only ${trips.length} trips`)
     else days.set(d, name === 'chicago' ? [...trips, ...timetabled(d, 'Y')] : trips)
@@ -170,7 +182,7 @@ async function prepare() {
   const root = (i: number): number => (group[i] === i ? i : root(group[i]))
   const rail = new Set(stops.filter(s => s.vehicle_type === '0' || s.vehicle_type === '1').map(s => s.stop_id))
   const allowed = new Map<string, number[]>()
-  for (const t of csv(`${cache}/transfers.txt`)) {
+  for (const t of optional('transfers.txt')) {
     const a = index.get(parentOf.get(t.from_stop_id) ?? ''), b = index.get(parentOf.get(t.to_stop_id) ?? '')
     if (a === undefined || b === undefined || t.from_trip_id || t.transfer_type === '3') continue
     group[root(a)] = root(b)
