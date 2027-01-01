@@ -1,10 +1,10 @@
 # NYC Subway Challenge
 
-A Subway Challenge game played on a sped-up replay of one real day of trains, in New York and Boston. Chicago is built but not published yet: we're waiting on permission to use its data.
+A Subway Challenge game played on a sped-up replay of one real day of trains, in New York and Boston. Chicago is built but not published yet: we're waiting on permission to use its data. Washington, DC is built too, but runs to the timetable until we record real trains.
 
     npm install
     npm run data                 # download and shrink the last 7 days (needs curl, tar and unzip)
-    npm run data:boston          # the same for Boston, and data:chicago for Chicago
+    npm run data:boston          # the same for Boston, and data:chicago or data:dc for the others
     npm run land                 # rebuild the shorelines (rarely needed, downloads about 90 MB)
     python3 tools/prepare-walks.py   # rebuild the walking routes (rarely needed, needs: pip install pyarrow)
     python3 tools/prepare-walks.py boston   # the same for another city, after its npm run data:...
@@ -27,7 +27,7 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `android/` and `ios/` are the phone apps
 - `tools/make-icons.mjs` draws the app icon and splash screen
 - `tools/prepare-days.ts` turns raw recordings into small files
-- `tools/prepare-city.ts` does the same for Boston and Chicago, `tools/cities.json` describes them, and `tools/shared.ts` holds what every city uses
+- `tools/prepare-city.ts` does the same for every other city, `tools/cities.json` describes them, and `tools/shared.ts` holds what every city uses
 - `src/timetable.ts` fills holes in a recording from the timetable
 - `src/cities.ts` holds each city's records, challenges and credits
 - `.github/workflows/daily.yml` refreshes the trains every morning
@@ -43,4 +43,4 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 
 New York train times: subwaydata.nyc. Station positions, tracks and change times: MTA static timetable. Official station numbers: data.ny.gov. City shorelines: NYC City Planning, from github.com/dwillis/nyc-maps. Land outside the city: GSHHG and US Census county shapes. Streets: OpenStreetMap contributors (ODbL), via Overture Maps.
 
-Boston train times, map and change times: data provided by MassDOT and the MBTA. Chicago: data provided by Chicago Transit Authority, with train arrivals recorded by [Chicago LAMP](https://chicago-lamp.com) and the Yellow Line taken from the timetable. Water in both: OpenStreetMap contributors (ODbL), via Overture Maps. Records in both: [TransitRuns](https://www.transitruns.org). Not affiliated with any of the transit agencies.
+Boston train times, map and change times: data provided by MassDOT and the MBTA. Chicago: data provided by Chicago Transit Authority, with train arrivals recorded by [Chicago LAMP](https://chicago-lamp.com) and the Yellow Line taken from the timetable. Washington: train data from [WMATA](https://developer.wmata.com). Water outside New York: OpenStreetMap contributors (ODbL), via Overture Maps. Records outside New York: [TransitRuns](https://www.transitruns.org). Not affiliated with any of the transit agencies.

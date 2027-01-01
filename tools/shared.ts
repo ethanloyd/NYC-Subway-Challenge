@@ -9,7 +9,8 @@ import type { Stop } from '../src/clean.ts'
 export type Trip = [route: string, flat: number[]]
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400e3).toISOString().slice(0, 10)
-export const get = (url: string, file: string) => execFileSync('curl', ['-fsSL', '--retry', '3', '-o', file, url], { stdio: ['ignore', 'ignore', 'ignore'] })
+/** Download a file. A header can hold a key, so it goes in by standard input, where other programs can't see it. */
+export const get = (url: string, file: string, header?: string) => execFileSync('curl', ['-fsSL', '--retry', '3', ...(header ? ['-H', '@-'] : []), '-o', file, url], { input: header ?? '', stdio: ['pipe', 'ignore', 'ignore'] })
 
 /** The Unix time of midnight at the start of a date. */
 export const midnightOf = (d: string, zone: string) => [4, 5, 6].map(h => Date.parse(`${d}T0${h}:00:00Z`)).find(t =>
