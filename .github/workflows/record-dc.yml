@@ -1,0 +1,112 @@
+# A trial: record Washington's Metro all day, then rebuild the trains that ran.
+# GitHub stops any job after 6 hours, so four jobs take turns. Each one waits for the last.
+# The results are attached to each run on the Actions page. Nothing goes into the game yet.
+# It needs a free WMATA key, saved on GitHub as a secret called WMATA_KEY.
+name: Record Washington (trial)
+
+on:
+  schedule:
+    # Trains run from about 4:54 AM, and as late as 3:15 AM on Friday and Saturday nights.
+    - cron: '20 4 * * *'
+      timezone: America/New_York
+  workflow_dispatch: # adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: record-dc
+  cancel-in-progress: false
+
+env:
+  LAST_DAY: '2027-01-10' # the trial stops itself after this day
+  READER: gtfs-realtime-bindings==3.0.0 # reads the format WMATA uses
+
+jobs:
+  early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    outputs:
+      go: ${{ steps.trial.outputs.go }}
+    steps:
+      - id: trial
+        env:
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
+        run: |
+          if [[ "$(date +%F)" > "$LAST_DAY" ]]; then echo "The trial is over."; exit; fi
+          if [[ -z "$WMATA_KEY" ]]; then echo "::error::There is no WMATA_KEY secret yet."; exit 1; fi
+          echo "go=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.trial.outputs.go
+        uses: actions/checkout@v7
+      - if: steps.trial.outputs.go
+        run: python3 -m unittest discover -s test
+      - if: steps.trial.outputs.go
+        run: pip install "$READER"
+      - if: steps.trial.outputs.go
+        env:
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
+        run: python3 tools/record_dc.py early.jsonl.gz 10:06
+      - if: ${{ !cancelled() && steps.trial.outputs.go }}
+        uses: actions/upload-artifact@v7
+        with: { name: early, path: early.jsonl.gz, retention-days: 7 }
+
+  morning:
+    needs: early
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install "$READER"
+      - env:
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
+        run: python3 tools/record_dc.py morning.jsonl.gz 15:52
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: morning, path: morning.jsonl.gz, retention-days: 7 }
+
+  afternoon:
+    needs: [early, morning]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install "$READER"
+      - env:
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
+        run: python3 tools/record_dc.py afternoon.jsonl.gz 21:38
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: afternoon, path: afternoon.jsonl.gz, retention-days: 7 }
+
+  night:
+    needs: [early, afternoon]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install "$READER"
+      - env:
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
+        run: python3 tools/record_dc.py night.jsonl.gz 03:24
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: night, path: night.jsonl.gz, retention-days: 7 }
+
+  rebuild:
+    needs: [early, morning, afternoon, night]
+    if: ${{ !cancelled() && needs.early.outputs.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: parts, merge-multiple: true }
+      # The report shows up on the run's own page.
+      - run: python3 tools/rebuild_dc.py dc.json.gz parts/*.jsonl.gz | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      # Kept as long as GitHub allows, because the game will need these days.
+      - uses: actions/upload-artifact@v7
+        with: { name: dc-trains, path: dc.json.gz, retention-days: 90 }

@@ -32,6 +32,7 @@ The phone apps are the same web build inside a thin native shell, made by Capaci
 - `src/cities.ts` holds each city's records, challenges and credits
 - `.github/workflows/daily.yml` refreshes the trains every morning
 - `.github/workflows/record-london.yml` is a trial that records London's Tube all day, with `tools/record_london.py`, and rebuilds the trains that ran, with `tools/rebuild_london.py`. Check them with `python3 -m unittest discover -s test`
+- `.github/workflows/record-dc.yml` does the same for Washington, with `tools/record_dc.py` and `tools/rebuild_dc.py`. It needs a free WMATA key saved as a GitHub secret called `WMATA_KEY`
 - `tools/prepare-land.ts` builds the land shapes
 - `tools/prepare-walks.py` finds the shortest walks along real streets
 - `src/clean.ts` repairs mistakes in the recordings
