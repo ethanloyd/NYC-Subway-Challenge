@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanTrip, longestRising } from '../src/clean.ts'
+import { cleanTrip, longestRising, slowJumps } from '../src/clean.ts'
 import { clockText, whereIs } from '../src/replay.ts'
 
 const raw = (...t: number[]) => t.map((arrive, station) => ({ station, arrive, depart: arrive }))
@@ -59,5 +59,26 @@ describe('trains that leave their first station early', () => {
     expect(stops.map(s => s.station)).toEqual([0, 1, 2, 3])
     expect(stops[0].depart).toBe(4587)
     expect(stops[1].arrive).toBe(4753)
+  })
+})
+
+describe('impossible jumps', () => {
+  const stops = (...t: [number, number][]) => t.map(([arrive, depart], station) => ({ station, arrive, depart }))
+  it('leaves a believable trip alone', () => {
+    const trip = stops([0, 20], [90, 110], [180, 200])
+    expect(slowJumps(trip, [40, 40])).toEqual(trip)
+  })
+  it('spreads out stops recorded almost at once, and keeps them all', () => {
+    const out = slowJumps(stops([0, 0], [100, 100], [500, 500], [501, 501], [502, 502], [600, 600]), [40, 40, 40, 40, 40])
+    expect(out.map(s => s.station)).toEqual([0, 1, 2, 3, 4, 5])
+    out.slice(1).forEach((s, i) => expect(s.arrive - out[i].depart).toBeGreaterThanOrEqual(40))
+    expect([out[0].arrive, out[1].arrive, out[5].arrive]).toEqual([0, 100, 600])
+  })
+  it('fixes a jump at either end', () => {
+    expect(slowJumps(stops([99, 99], [100, 100], [200, 200]), [40, 40]).map(s => s.arrive)).toEqual([60, 100, 200])
+    expect(slowJumps(stops([0, 0], [100, 100], [200, 200], [201, 201]), [40, 40, 40]).map(s => s.arrive).slice(0, 2)).toEqual([0, 100])
+  })
+  it('makes a train that lingers leave in time for its next stop', () => {
+    expect(slowJumps(stops([0, 98], [100, 100]), [40])[0]).toEqual({ station: 0, arrive: 0, depart: 60 })
   })
 })

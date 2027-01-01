@@ -75,3 +75,31 @@ export function cleanTrip(raw: RawStop[]): Stop[] {
   for (let i = 0; i < stops.length - 1; i++) stops[i].depart = Math.min(stops[i].depart, stops[i + 1].arrive)
   return stops
 }
+
+/**
+ * Slow down impossible jumps, such as four stops in 3 seconds. `quickest` holds the shortest believable time
+ * for each hop. The largest set of arrivals that fits those times is trusted. Any other stop moves to between
+ * the trusted ones around it, so a trip that was already believable comes back unchanged. No stop is ever
+ * dropped, because saved runs point at stops by their place in the trip.
+ */
+export function slowJumps(stops: Stop[], quickest: number[]): Stop[] {
+  // Take off the time the train needs to get this far. What's left must never go down.
+  const need = [0]
+  quickest.forEach(q => need.push(need[need.length - 1] + q))
+  const spare = stops.map((s, i) => s.arrive - need[i])
+  const good = longestRising(spare)
+  let next = 0 // place in `good` of the first trusted stop at or after this one
+  const out = stops.map((s, i) => {
+    while (next < good.length && good[next] < i) next++
+    const after = good[next], before = good[next - 1]
+    if (after === i) return { ...s }
+    const t = before === undefined ? spare[after] : after === undefined ? spare[before]
+      : spare[before] + ((spare[after] - spare[before]) * (i - before)) / (after - before)
+    const arrive = Math.round(t) + need[i]
+    return { station: s.station, arrive, depart: Math.max(arrive, s.depart) }
+  })
+  for (let i = 0; i < out.length - 1; i++) out[i].depart = Math.max(out[i].arrive, Math.min(out[i].depart, out[i + 1].arrive - quickest[i]))
+  const end = out.at(-1)
+  if (end && !good.includes(out.length - 1)) end.depart = end.arrive
+  return out
+}

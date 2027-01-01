@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, w
 import { toXY, type P } from './geo.ts'
 import { addDays, buildTracks, csv, flatten, get, midnightOf as midnightAt, nightBefore, type Trip } from './shared.ts'
 import { cleanTrip, type RawStop } from '../src/clean.ts'
+import { slowJumps } from '../src/clean.ts'
 
 const wanted = Number(process.argv[2] ?? 7)
 if (!(wanted >= 1 && wanted <= 30)) throw new Error('Ask for 1 to 30 days')
@@ -81,6 +82,28 @@ const routes = csv(`${mapDir}/routes.txt`)
 const colour = new Map(routes.map(r => [r.route_id, `#${r.route_color || '7C858C'}`]))
 const letter = new Map(routes.map(r => [r.route_id, r.route_short_name]))
 
+// ---- impossible jumps ----
+// The shortest believable time between two stations: half the timetable's quickest, or 45 mph in a straight
+// line where the timetable has no such hop. It comes from the timetable, not from the recordings, so a day
+// doesn't change when newer days arrive.
+const planned = new Map<string, number>()
+{
+  const clock = (t: string) => { const [h, m, s] = t.split(':'); return +h * 3600 + +m * 60 + +s }
+  let trip = '', from = -1, left = 0
+  for (const s of csv(`${mapDir}/stop_times.txt`)) {
+    const at = index.get(s.stop_id.slice(0, -1))!, arrive = clock(s.arrival_time)
+    if (s.trip_id === trip) planned.set(`${from},${at}`, Math.min(planned.get(`${from},${at}`) ?? Infinity, arrive - left))
+    trip = s.trip_id; from = at; left = clock(s.departure_time)
+  }
+}
+const quickest = (a: number, b: number): number =>
+  Math.round(planned.has(`${a},${b}`) ? planned.get(`${a},${b}`)! / 2 : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 20)
+
+// Earlier days are published with the jumps in. People have saved runs on them, and moving a train can make a
+// saved change impossible. Once those days have left the game, in mid-January, this date can go too.
+const SLOWED_FROM = '2027-01-04'
+let slowed = 0
+
 // ---- trips ----
 const midnightOf = (d: string) => midnightAt(d, 'America/New_York')
 
@@ -98,8 +121,10 @@ function tripsOn(d: string): Trip[] {
   }
   const out: Trip[] = []
   for (const [id, stops] of raw) {
-    const clean = cleanTrip(stops)
-    if (clean.length < 2) continue
+    const steady = cleanTrip(stops)
+    if (steady.length < 2) continue
+    const clean = d < SLOWED_FROM ? steady : slowJumps(steady, steady.slice(1).map((s, i) => quickest(steady[i].station, s.station)))
+    if (clean.some((s, i) => s.arrive !== steady[i].arrive || s.depart !== steady[i].depart)) slowed++
     if (stops.some((s, i) => i > 0 && (s.arrive ?? s.depart ?? 0) < (stops[i - 1].depart ?? stops[i - 1].arrive ?? 0))) fixed++
     out.push([routeOf.get(id)!, flatten(clean)])
   }
@@ -171,4 +196,4 @@ for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${
 for (const { date } of playable) save(`night-${date}`, strip(nightOf(date)))
 
 for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none', p.gaps.length ? `gaps: ${JSON.stringify(p.gaps)}` : '')
-console.log({ tripsRepaired: fixed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })
+console.log({ tripsRepaired: fixed, tripsSlowed: slowed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })
