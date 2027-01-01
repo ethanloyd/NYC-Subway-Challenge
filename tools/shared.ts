@@ -113,3 +113,11 @@ export function buildTracks(shapes: { route: string; pts: P[] }[], xy: P[], trip
   }
   return { tracks, straight }
 }
+
+/** The first day to clear of impossible jumps, given the info file now on the website: the day after the last one
+ *  published, so nobody's saved run changes. The website then remembers it. January 4 is the latest it can be,
+ *  because days from then on were always published without jumps. */
+export function slowedFrom(live: { slowedFrom?: string; days: { next: string }[] }): string {
+  const day = live.slowedFrom ?? addDays(live.days.map(d => d.next).sort().at(-1)!, 1)
+  return day < '2027-01-04' ? day : '2027-01-04'
+}

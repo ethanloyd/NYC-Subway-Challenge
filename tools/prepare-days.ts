@@ -7,9 +7,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { toXY, type P } from './geo.ts'
-import { addDays, buildTracks, csv, flatten, get, midnightOf as midnightAt, nightBefore, type Trip } from './shared.ts'
-import { cleanTrip, type RawStop } from '../src/clean.ts'
-import { slowJumps } from '../src/clean.ts'
+import { addDays, buildTracks, csv, flatten, get, midnightOf as midnightAt, nightBefore, slowedFrom, type Trip } from './shared.ts'
+import { cleanTrip, slowJumps, type RawStop } from '../src/clean.ts'
 
 const wanted = Number(process.argv[2] ?? 7)
 if (!(wanted >= 1 && wanted <= 30)) throw new Error('Ask for 1 to 30 days')
@@ -100,8 +99,10 @@ const quickest = (a: number, b: number): number =>
   Math.round(planned.has(`${a},${b}`) ? planned.get(`${a},${b}`)! / 2 : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 20)
 
 // Earlier days are published with the jumps in. People have saved runs on them, and moving a train can make a
-// saved change impossible. Once those days have left the game, in mid-January, this date can go too.
-const SLOWED_FROM = '2027-01-04'
+// saved change impossible. So ask the website which days it already has. If it doesn't answer, stop here rather
+// than guess. Once those days have left the game, in mid-January, this can go too and every day can be slowed.
+get(`https://ethanloyd.github.io/NYC-Subway-Challenge/data/info.json?now=${Date.now()}`, `${cache}/live.json`)
+const SLOWED_FROM = slowedFrom(JSON.parse(readFileSync(`${cache}/live.json`, 'utf8'))[0])
 let slowed = 0
 
 // ---- trips ----
@@ -189,11 +190,11 @@ const walks = JSON.parse(readFileSync('data/walks.json', 'utf8')) as [string, st
 save('walks', walks.flatMap(([a, b, seconds, both, path]) =>
   index.has(a) && index.has(b) ? [[index.get(a)!, index.get(b)!, seconds, both, path]] : []))
 // Phone apps read these files too. Raise `format` here and in src/main.ts if a change would confuse an older app.
-save('info', [{ format: 2, total, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
+save('info', [{ format: 2, total, slowedFrom: SLOWED_FROM, days: playable, routes: Object.fromEntries([...new Set(trips.map(t => t[0]))].map(r => [r, [letter.get(r) ?? r, colour.get(r) ?? '#7C858C']])) }])
 // Replace the old days' files with the new ones.
 for (const f of readdirSync('public/data')) if (/^(trips|night)-/.test(f)) rmSync(`public/data/${f}`)
 for (const d of new Set(playable.flatMap(p => [p.date, p.next]))) save(`trips-${d}`, strip(days.get(d)!))
 for (const { date } of playable) save(`night-${date}`, strip(nightOf(date)))
 
 for (const p of playable) console.log(p.date, days.get(p.date)!.length, 'trips, closed:', p.closed.join(', ') || 'none', p.gaps.length ? `gaps: ${JSON.stringify(p.gaps)}` : '')
-console.log({ tripsRepaired: fixed, tripsSlowed: slowed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })
+console.log({ tripsRepaired: fixed, slowedFrom: SLOWED_FROM, tripsSlowed: slowed, officialStations: total, trackPieces: tracks.length, straightGuesses: straight })

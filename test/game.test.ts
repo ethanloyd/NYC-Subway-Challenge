@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { cleanTrip, longestRising, slowJumps } from '../src/clean.ts'
+import { slowedFrom } from '../tools/shared.ts'
 import { clockText, whereIs } from '../src/replay.ts'
 
 const raw = (...t: number[]) => t.map((arrive, station) => ({ station, arrive, depart: arrive }))
@@ -81,4 +82,11 @@ describe('impossible jumps', () => {
   it('makes a train that lingers leave in time for its next stop', () => {
     expect(slowJumps(stops([0, 98], [100, 100]), [40])[0]).toEqual({ station: 0, arrive: 0, depart: 60 })
   })
+})
+
+describe('the first day without jumps', () => {
+  const days = [{ next: '2026-12-29' }, { next: '2026-12-30' }]
+  it('is the day after the last one published', () => expect(slowedFrom({ days })).toBe('2026-12-31'))
+  it('stays put once the website has it', () => expect(slowedFrom({ slowedFrom: '2026-12-31', days: [{ next: '2027-01-09' }] })).toBe('2026-12-31'))
+  it('is never after January 4', () => expect(slowedFrom({ days: [{ next: '2027-01-09' }] })).toBe('2027-01-04'))
 })
