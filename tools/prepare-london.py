@@ -37,7 +37,7 @@ def routes():
             route = json.load(open(path))
             for part in route['stopPointSequences']:
                 for s in part['stopPoint']:
-                    stations[s['id']] = (s['name'].replace(' Underground Station', ''), s['lat'], s['lon'])
+                    stations[s['id']] = (plain(s['name']), s['lat'], s['lon'])
             for order in route['orderedLineRoutes']:
                 found[line, tuple(order['naptanIds'])] = way
     return [(line, way, ids) for (line, ids), way in sorted(found.items())], stations
@@ -134,6 +134,11 @@ def simplify(path):
     off = [abs((p[0] - a[0]) * 69300 * dy - (p[1] - a[1]) * 111320 * dx) / long if long else metres(a, p) for p in path]
     far = max(range(len(path)), key=off.__getitem__)
     return [a, b] if off[far] < 5 else simplify(path[:far + 1]) + simplify(path[far:])[1:]
+
+
+def plain(name):
+    """Shorter names. The game drops notes in brackets, but Kensington (Olympia) needs its second half."""
+    return name.replace(' Underground Station', '').replace('-Underground', '').replace('(Olympia)', 'Olympia')
 
 
 def write(name, rows):
