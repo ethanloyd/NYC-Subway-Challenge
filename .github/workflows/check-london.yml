@@ -21,9 +21,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - uses: actions/download-artifact@v8
-        with: { path: parts, run-id: 53087729446, github-token: '${{ github.token }}', merge-multiple: true }
-      - run: mkdir -p .cache/london/days && python3 tools/rebuild_london.py .cache/london/days/18439792727.json.gz parts/*.jsonl.gz
       - run: node tools/check-london.ts
         env:
           GH_TOKEN: ${{ github.token }}
