@@ -12,7 +12,8 @@
     "build": "tsc --noEmit && vite build",
     "data:boston": "node tools/prepare-city.ts boston",
     "data:chicago": "node tools/prepare-city.ts chicago",
-    "data:dc": "node tools/prepare-city.ts dc"
+    "data:dc": "node tools/prepare-city.ts dc",
+    "data:london": "node tools/prepare-city.ts london"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",

@@ -47,5 +47,25 @@
       "YELLOW": ["YL", "Yellow Line"],
       "GREEN": ["GR", "Green Line"]
     }
+  },
+  "london": {
+    "zone": "Europe/London",
+    "centre": [51.53, -0.15],
+    "box": [-0.64, 51.38, 0.28, 51.73],
+    "map": "data/london/gtfs",
+    "fewest": 1500,
+    "routes": {
+      "bakerloo": ["Ba", "Bakerloo Line"],
+      "central": ["Ce", "Central Line"],
+      "circle": ["Ci", "Circle Line"],
+      "district": ["Di", "District Line"],
+      "hammersmith-city": ["HC", "Hammersmith & City Line"],
+      "jubilee": ["Ju", "Jubilee Line"],
+      "metropolitan": ["Me", "Metropolitan Line"],
+      "northern": ["No", "Northern Line"],
+      "piccadilly": ["Pi", "Piccadilly Line"],
+      "victoria": ["Vi", "Victoria Line"],
+      "waterloo-city": ["WC", "Waterloo & City Line"]
+    }
   }
 }

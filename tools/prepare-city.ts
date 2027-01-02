@@ -3,15 +3,17 @@
 //        npm run data:chicago -- 3 the last 3
 //        npm run data:dc           a test week that runs to the timetable, until we have recordings. Needs a free
 //                                  WMATA key in the WMATA_KEY environment variable. Never write the key in a file here.
+//        npm run data:london       the days our own recorder saved on GitHub. Its map is kept in data/london/gtfs.
 // New York has its own script, prepare-days.ts, because its recordings come in a different shape.
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { parquetReadObjects } from 'hyparquet'
 import { compressors } from 'hyparquet-compressors'
 import { cleanTrip, type RawStop, type Stop } from '../src/clean.ts'
 import { addEnds, fillTrip, splitTrip, type Plan, type Seen } from '../src/timetable.ts'
 import { mapAround, type P } from './geo.ts'
+import { buildDay, download, recordings } from './london-days.ts'
 import { addDays, buildTracks, csv, flatten, get, midnightOf as midnightAt, nightBefore, type Trip } from './shared.ts'
 
 interface City { zone: string; centre: [number, number]; map: string; fewest: number; routes: Record<string, [string, string]> }
@@ -37,7 +39,10 @@ function fetch(url: string, file: string, days = Infinity): boolean {
 
 async function prepare() {
   // ---- the official map ----
-  if (!fetch(city.map, `${cache}/map.zip`, 1)) throw new Error('The station map did not download')
+  if (!city.map.startsWith('http')) { // a map we made ourselves
+    rmSync(`${cache}/map.zip`, { force: true })
+    execFileSync('zip', ['-qj', `${cache}/map.zip`, ...readdirSync(city.map).map(f => `${city.map}/${f}`)])
+  } else if (!fetch(city.map, `${cache}/map.zip`, 1)) throw new Error('The station map did not download')
   // Washington has no calendar or transfers file, so unpack whichever of these are there.
   const inside = execFileSync('unzip', ['-Z1', `${cache}/map.zip`], { encoding: 'utf8' }).split('\n')
   const wantedFiles = ['stops.txt', 'routes.txt', 'shapes.txt', 'transfers.txt', 'trips.txt', 'calendar.txt', 'calendar_dates.txt'].filter(f => inside.includes(f))
@@ -97,6 +102,7 @@ async function prepare() {
   const DWELL = 20 // Chicago's recordings only have arrivals, so allow a usual stop
   type Row = Record<string, string | number | bigint | Date | null>
   async function recordedOn(d: string): Promise<Trip[] | null> {
+    if (name === 'london') return londonOn(d)
     const file = `${cache}/${d}.parquet`
     const url = name === 'boston'
       ? `https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/${d}-subway-on-time-performance-v1.parquet`
@@ -119,6 +125,20 @@ async function prepare() {
       for (const part of splitTrip(cleanTrip(raw))) trips.push([route, flatten(part)])
     }
     return inOrder(trips)
+  }
+  // London's first and last stops are in the recording, and its map has no real times, so nothing is filled in.
+  const london = name === 'london' ? londonRecordings() : null, holes = new Map<string, [number, number][]>()
+  function londonRecordings() {
+    // Without GitHub access, use whatever is already in the cache.
+    try { download(`${cache}/days`) } catch (err) { if (process.env.CI) throw err; console.warn('Could not reach GitHub, so using the days already here') }
+    return recordings(`${cache}/days`)
+  }
+  function londonOn(d: string): Trip[] | null {
+    const next = [...timetable].flatMap(([id, list]) => list.slice(1).map((s, i): [string, string, string] =>
+      [planned.get(id)!.route_id, parentOf.get(list[i].stop)!, parentOf.get(s.stop)!]))
+    const day = buildDay(london!.get(d) ?? [], midnightOf(d), next, index)
+    if (day) holes.set(d, day.holes)
+    return day && inOrder(day.trips.map(([line, stops]): Trip => [line, flatten(stops)]))
   }
   /** Trains keep their place in the list from one build to the next, because saved runs remember them by number. */
   function inOrder(trips: Trip[]): Trip[] {
@@ -158,10 +178,12 @@ async function prepare() {
 
   // Some stations are shut for years, or for good. Leave out any that trains never really use, along with the odd
   // stray stop recorded there, and give the rest new row numbers.
+  // London keeps them all, because its record is for all 272. Kensington (Olympia) hardly has trains on weekdays.
+  const least = name === 'london' ? 0 : 20
   const uses = parents.map(() => 0)
   for (const trips of days.values()) for (const [, f] of trips) for (let i = 0; i < f.length; i += 3) uses[f[i]]++
-  const shut = parents.filter((_, i) => uses[i] < 20).map(s => s.stop_name), old = parents
-  parents = parents.filter((_, i) => uses[i] >= 20)
+  const shut = parents.filter((_, i) => uses[i] < least).map(s => s.stop_name), old = parents
+  parents = parents.filter((_, i) => uses[i] >= least)
   index = new Map(parents.map((s, i) => [s.stop_id, i]))
   for (const [d, trips] of days) {
     days.set(d, trips.flatMap(([route, f]): Trip[] => {
@@ -196,6 +218,10 @@ async function prepare() {
 
   const nightOf = (d: string) => nightBefore(days.get(addDays(d, -1))!, midnightOf(d) - midnightOf(addDays(d, -1)))
 
+  /** Times when our own recorder wasn't running, if it was for longer than most waits for a train. */
+  const holesIn = (d: string) => (holes.get(d) ?? []).filter(([from, to]) => to - from >= 600 && to > 5 * 3600 && from < 86400)
+    .map(([from, to]) => ({ lines: 'all', line: 'recorded', from, to }))
+
   /** Daytime spells of two hours or more when a line had no trains setting off. */
   const gapsIn = (d: string) => Object.keys(city.routes).flatMap(route => {
     const starts = [6 * 3600, ...days.get(d)!.filter(t => t[0] === route).map(([, f]) => f[1] + f[2]), 22 * 3600]
@@ -205,7 +231,7 @@ async function prepare() {
   const playable = [...days.keys()].sort().filter(d => days.has(addDays(d, -1)) && days.has(addDays(d, 1))).slice(-wanted).map(d => {
     const open = new Set([...nightOf(d), ...days.get(d)!, ...days.get(addDays(d, 1))!].flatMap(([, f]) => f.filter((_, i) => i % 3 === 0)))
     const closed = parents.filter((_, i) => !open.has(i)).map(s => s.stop_name)
-    return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed, gaps: gapsIn(d) }
+    return { date: d, midnight: midnightOf(d), next: addDays(d, 1), nextMidnight: midnightOf(addDays(d, 1)), closed, gaps: [...holesIn(d), ...gapsIn(d)] }
   })
   if (!playable.length) throw new Error('No playable days, so nothing was written')
 
