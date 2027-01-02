@@ -27,6 +27,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read # for configure-pages
+      actions: read # to fetch Washington's recordings
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -39,8 +43,12 @@ jobs:
       # If Boston can't update, it keeps the days already on the website, and the rest carries on.
       # Chicago is ready too, but stays off the website until the CTA says a game may use its data.
       # The game only offers cities prepared here, so adding "npm run data:chicago" turns it on.
-      # Washington only has timetable trains until we record real ones, so it stays off too.
       - run: npm run data:boston
+      # Washington's days come from our own recorder, record-dc.yml. It needs three in a row, and is left out until then.
+      - run: npm run data:dc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WMATA_KEY: ${{ secrets.WMATA_KEY }}
       - run: npm run build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

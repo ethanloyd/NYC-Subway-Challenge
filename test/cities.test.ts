@@ -3,6 +3,7 @@ import { includes } from '../src/challenges.ts'
 import { CITIES } from '../src/cities.ts'
 import { placeOf } from '../src/records.ts'
 import { addEnds, fillTrip, LONGEST, splitTrip, type Plan } from '../src/timetable.ts'
+import { missing, serviceDay, type Recording } from '../tools/recorded.ts'
 
 // A line of five stations, 100 seconds apart, and a train that goes out, round a loop and back.
 const line: Plan = { stations: [0, 1, 2, 3, 4], times: [0, 100, 200, 300, 400] }
@@ -55,5 +56,22 @@ describe('cities', () => {
   it('counts a station in a line challenge if any of its routes match', () => {
     const green = CITIES[1].challenges.find(c => c.id === 'green')!
     expect([includes(green, { routes: ['Red', 'Green-D'] }), includes(green, { routes: ['Red'] }), includes(green, {})]).toEqual([true, false, false])
+  })
+})
+
+describe('days we recorded ourselves', () => {
+  const span = (from: number, to: number, holes: [number, number][] = []): Recording => ({ from, to, holes, trips: [] })
+  it('adds up the time nobody was recording', () => {
+    expect(missing([span(0, 100)], 10, 90)).toBe(0)
+    expect(missing([span(0, 100, [[20, 30], [50, 55]])], 10, 90)).toBe(15)
+    expect(missing([span(60, 200), span(0, 40)], 10, 90)).toBe(20)
+    expect(missing([span(0, 50)], 10, 90)).toBe(40)
+    expect(missing([span(95, 200)], 10, 90)).toBe(80)
+    expect(missing([], 10, 90)).toBe(80)
+  })
+  it('counts a train after midnight as part of the night before', () => {
+    const at = (s: string) => Date.parse(s) / 1000
+    expect(serviceDay(at('2027-01-02T01:30:00-05:00'), 'America/New_York')).toBe('2027-01-01')
+    expect(serviceDay(at('2027-01-02T04:54:00-05:00'), 'America/New_York')).toBe('2027-01-02')
   })
 })

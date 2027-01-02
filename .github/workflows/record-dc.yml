@@ -1,7 +1,7 @@
 # A trial: record Washington's Metro all day, then rebuild the trains that ran.
 # GitHub stops any job after 6 hours, so five jobs take turns. Each one waits for the last.
 # The day's end starts the next day, because GitHub's timer can run hours late.
-# The results are attached to each run on the Actions page. Nothing goes into the game yet.
+# The results are attached to each run on the Actions page, where the daily job picks them up for the game.
 # It needs a free WMATA key, saved on GitHub as a secret called WMATA_KEY.
 name: Record Washington (trial)
 

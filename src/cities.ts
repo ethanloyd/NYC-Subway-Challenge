@@ -125,9 +125,8 @@ export const CITIES: City[] = [
       line('red', 'Red', ['RED']), line('orange', 'Orange', ['ORANGE']), line('silver', 'Silver', ['SILVER']),
       line('blue', 'Blue', ['BLUE']), line('yellow', 'Yellow', ['YELLOW']), line('green', 'Green', ['GREEN'])],
     record: DC[0].seconds, ladder: ladderOf(DC), aboutRecords: TRANSIT_RUNS,
-    aboutData: `Train data from <a href="https://developer.wmata.com">WMATA</a>. ${STREETS} Not live. Not affiliated with WMATA.`,
-    // Take this out once the trains are recorded ones.
-    note: 'Washington\'s trains aren\'t recorded yet, so they all run exactly to the timetable.',
+    aboutData: `Train data from <a href="https://developer.wmata.com">WMATA</a>, recorded for this game. ${STREETS} A replay, not live. Not affiliated with WMATA.`,
+    note: 'Washington\'s recorded times are within about 20 seconds.',
     credit: 'Trains: WMATA. Streets © OpenStreetMap contributors. Not affiliated with WMATA.',
   },
   {

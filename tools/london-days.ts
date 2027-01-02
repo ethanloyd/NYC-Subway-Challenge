@@ -1,4 +1,5 @@
 // Reads London's recorded days, which the "Record London" job leaves on GitHub, and turns each into trips.
+// Washington's recordings are kept the same way, so it uses `download` too.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -15,16 +16,16 @@ const DWELL = 20 // the recording only has arrivals, so allow a usual stop
 const MORNING = 6 * 3600, LATE = 24 * 3600
 
 /** Download the rebuilt days we don't have. Needs GitHub's own `gh` tool, and a GH_TOKEN that may read Actions. */
-export function download(folder: string, repo = process.env.GITHUB_REPOSITORY ?? 'ethanloyd/NYC-Subway-Challenge') {
+export function download(folder: string, city = 'london', repo = process.env.GITHUB_REPOSITORY ?? 'ethanloyd/NYC-Subway-Challenge') {
   mkdirSync(folder, { recursive: true })
   const gh = (...args: string[]) => execFileSync('gh', ['api', ...args], { maxBuffer: 1 << 28 })
-  const list = JSON.parse(gh(`repos/${repo}/actions/artifacts?name=london-trains&per_page=100`).toString()) as { artifacts: { id: number; expired: boolean; workflow_run: { head_branch: string } }[] }
+  const list = JSON.parse(gh(`repos/${repo}/actions/artifacts?name=${city}-trains&per_page=100`).toString()) as { artifacts: { id: number; expired: boolean; workflow_run: { head_branch: string } }[] }
   for (const a of list.artifacts) {
     const file = `${folder}/${a.id}.json.gz`
     // Only trust recordings made by the version of the recorder that is on the main branch.
     if (a.expired || a.workflow_run.head_branch !== 'main' || existsSync(file)) continue
     writeFileSync(`${folder}/part.zip`, gh(`repos/${repo}/actions/artifacts/${a.id}/zip`))
-    writeFileSync(`${folder}/part`, execFileSync('unzip', ['-p', `${folder}/part.zip`, 'london.json.gz'], { maxBuffer: 1 << 28 }))
+    writeFileSync(`${folder}/part`, execFileSync('unzip', ['-p', `${folder}/part.zip`, `${city}.json.gz`], { maxBuffer: 1 << 28 }))
     renameSync(`${folder}/part`, file)
     rmSync(`${folder}/part.zip`)
   }
