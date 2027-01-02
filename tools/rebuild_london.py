@@ -119,6 +119,21 @@ def neighbours():
     return near, names
 
 
+def roll_call(found):
+    """Which train numbers ran, and how many were out at 9 AM and 6 PM, to check against TfL's working timetables."""
+    numbers, out = collections.defaultdict(set), collections.Counter()
+    for trip in found:
+        numbers[trip["line"]].add(trip["train"])
+    for hour in (9, 18):
+        days = {datetime.datetime.fromtimestamp(t["stops"][0][1], LONDON).date() for t in found}
+        for when in (datetime.datetime(d.year, d.month, d.day, hour, tzinfo=LONDON).timestamp() for d in days):
+            for line in numbers:
+                running = {t["train"] for t in found if t["line"] == line and t["stops"][0][1] <= when <= t["stops"][-1][1]}
+                out[line, hour] = max(out[line, hour], len(running))
+    lines = ["", "### Trains seen", "", "| Line | Out at 9 AM | Out at 6 PM | Numbers |", "|---|---|---|---|"]
+    return lines + [f"| {k} | {out[k, 9]} | {out[k, 18]} | {' '.join(sorted(v))} |" for k, v in sorted(numbers.items())]
+
+
 def report(found, times, counts, near):
     clock = lambda t: datetime.datetime.fromtimestamp(t, LONDON).strftime("%a %H:%M")
     hops, good = collections.Counter(), collections.Counter()
@@ -137,6 +152,7 @@ def report(found, times, counts, near):
     lines += [f"  - {clock(a)} to {clock(b)} ({(b - a) // 60} min)" for a, b in holes]
     lines += ["", "| Line | Hops | Next door |", "|---|---|---|"]
     lines += [f"| {k} | {n} | {100 * good[k] / n:.1f}% |" for k, n in sorted(hops.items())]
+    lines += roll_call(found)
     return "\n".join(lines), holes
 
 
