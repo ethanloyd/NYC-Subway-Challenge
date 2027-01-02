@@ -21,7 +21,7 @@ export function soften(pts: XY[]): XY[] {
   let line = pts.filter((p, i) => {
     if (i === 0 || i === pts.length - 1) return true
     const [a, b] = [pts[i - 1], pts[i + 1]], back = (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]) < 0
-    return !(back && ends.some(e => gap(p, e) < 80))
+    return !(back && ends.some(e => gap(p, e) < 150))
   })
   // Cut each corner twice. The ends stay where they are.
   for (let round = 0; round < 2; round++) {
@@ -35,12 +35,14 @@ export function soften(pts: XY[]): XY[] {
 }
 
 /** Bend a line so it stays `clear` away from each station it skips. It passes them all on the same side, and keeps
- *  its distance between them, so an express runs beside the local instead of weaving. Its two ends don't move. */
+ *  its distance between them, so an express runs beside the local instead of weaving. Its two ends don't move,
+ *  so a station right beside one of them can't be avoided. */
 export function steer(pts: XY[], skipped: XY[], clear: number): XY[] {
   if (!skipped.length) return pts
   const far = [0]
   for (let i = 1; i < pts.length; i++) far.push(far[i - 1] + gap(pts[i], pts[i - 1]))
   const long = far.at(-1)!
+  clear = Math.min(clear, long * 0.22) // a short hop has no room for a wide bend
   // How far along the line each station is, and how far to its side. Sideways is measured the way `beside` does.
   const near = skipped.map(s => {
     let best = { d: Infinity, at: 0, off: 0 }
@@ -52,7 +54,7 @@ export function steer(pts: XY[], skipped: XY[], clear: number): XY[] {
     }
     return best
   })
-  const close = near.filter(s => s.d < clear).sort((a, b) => a.at - b.at)
+  const close = near.filter(s => s.d < clear && s.at > clear && long - s.at > clear).sort((a, b) => a.at - b.at)
   if (!close.length) return pts
   const ramp = Math.min(long / 2, clear * 3)
   const line = densify(pts, Math.max(8, Math.min(clear / 3, long / 12)))
@@ -70,9 +72,12 @@ export function steer(pts: XY[], skipped: XY[], clear: number): XY[] {
       const [a, b] = [marks[i - 1], marks[i]]
       return (a.off + (b.off - a.off) * ease((d - a.at) / (b.at - a.at || 1))) * ends
     }
-    const moved = beside(line, along.map(shift))
+    let moved = beside(line, along.map(shift))
+    // Pull it smooth, which undoes any little loop where the line was pushed towards the inside of a bend.
+    for (let round = 0; round < 6; round++) moved = moved.map((p, i) => i === 0 || i === moved.length - 1 ? p
+      : [(moved[i - 1][0] + 2 * p[0] + moved[i + 1][0]) / 4, (moved[i - 1][1] + 2 * p[1] + moved[i + 1][1]) / 4])
     // Keep the side that stays clearest of every station, and then the one that moves least.
-    const cost = skipped.reduce((n, s) => n + Math.max(0, clear - Math.min(...moved.map(p => gap(p, s)))), 0) * 20 +
+    const cost = near.filter(s => close.includes(s) || s.d >= clear).map(s => skipped[near.indexOf(s)]).reduce((n, s) => n + Math.max(0, clear - Math.min(...moved.map(p => gap(p, s)))), 0) * 20 +
       marks.reduce((n, m) => n + Math.abs(m.off), 0) / marks.length + (side < 0 ? clear * 0.2 : 0)
     if (cost < least) { least = cost; best = moved }
   }

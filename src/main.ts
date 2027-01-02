@@ -104,6 +104,8 @@ function findLanes() {
     const list = t.stops.map(s => s.station)
     return [id, stations[list[0]].y > stations[list.at(-1)!].y ? list.reverse() : list]
   }))
+  const busiest = new Map<string, number>() // each line's trains on its busiest piece of track
+  for (const counts of used.values()) for (const [id, n] of counts) busiest.set(id, Math.max(n, busiest.get(id) ?? 0))
   lanes = new Map()
   for (const [k, t] of tracks) {
     if (!t.colours.length) continue
@@ -116,6 +118,9 @@ function findLanes() {
     const pts = soften(flip ? [...t.pts].reverse() : t.pts)
     const skips = stations.filter((s, i) => i !== a && i !== b && s.group !== stations[a].group && s.group !== stations[b].group &&
       pts.some((p, j) => j > 0 && nearLine(s, pts[j - 1], p) < 400)).map((s): XY => [s.x, s.y])
+    // A few trains a day that run past stations their line serves would only add a second line beside it.
+    const odd = ids.length > 0 && counts.every(([id, n]) => n < busiest.get(id)! * 0.2)
+    if (odd && skips.some(([x, y]) => pts.some((p, j) => j > 0 && nearLine({ x, y }, pts[j - 1], p) < 60))) continue
     lanes.set(k, { from: flip ? b : a, to: flip ? a : b, pts, skips, lines })
   }
   drawn.clear()
@@ -140,7 +145,7 @@ function drawing(): Drawn {
   if (ready) return ready
   const at = 1.12 ** level, wide = stripe(at) / at, out: Drawn = { scale: at, tracks: new Map(), paths: new Map() }
   for (const [k, { from, to, pts, skips, lines }] of lanes) {
-    const clear = Math.min(220, (dotSize(at) + ringSize(at) + lines.length * stripe(at) / 2 + 3) / at)
+    const clear = Math.min(220, (dotSize(at) + ringSize(at) + lines.length * stripe(at) / 2 + Math.min(3, at * 40)) / at)
     const way = steer(pts, skips, clear)
     out.tracks.set(k, measured(from < to ? way : [...way].reverse(), []))
     lines.forEach(([, colour], i) => {
