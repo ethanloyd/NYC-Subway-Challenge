@@ -38,6 +38,12 @@ class Rebuild(unittest.TestCase):
         found = rebuild.trips({("central", "7"): [(0, "A"), (100, "B"), (5000, "B"), (5100, "A")]})
         self.assertEqual([t["stops"] for t in found], [[["A", 0], ["B", 100]], [["B", 5000], ["A", 5100]]])
 
+    def test_roll_call_counts_trains_out_at_nine(self):
+        nine = datetime.datetime(2027, 1, 4, 9, tzinfo=rebuild.LONDON).timestamp()
+        trip = lambda train, a, b: {"line": "central", "train": train, "stops": [["A", nine + a], ["B", nine + b]]}
+        table = rebuild.roll_call([trip("017", -60, 60), trip("020", 60, 120)])
+        self.assertEqual(table[-1], "| central | 1 | 0 | 017 020 |")
+
 
 class Record(unittest.TestCase):
     def test_stop_time_rolls_past_midnight(self):
