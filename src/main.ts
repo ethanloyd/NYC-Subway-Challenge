@@ -8,6 +8,7 @@ import type { Stop } from './clean.ts'
 import { paintPicture } from './picture.ts'
 import { recap, type Loss } from './recap.ts'
 import { clockText, whereIs } from './replay.ts'
+import { beside, joinUp, soften, steer } from './steer.ts'
 import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign, deadline, runsFrom, DEFAULT_RULES, type Rules } from './run.ts'
 
 type XY = [number, number]
@@ -75,11 +76,117 @@ let choice: Departure | null = null, listed = 6, choosingWalk: 'walk' | 'run' | 
 let scale = 0.02, midX = 0, midY = 0 // pixels per metre, and the map point in the middle of the screen
 let width = 0, height = 0
 
+// ---- the lines on the map ----
+// The MTA counts these two as one station with a free transfer, but its timetable files leave the link out.
+// This only draws the connector: the rules still treat it as a walk.
+const ALSO_LINKED: Record<string, string[][]> = { nyc: [['South Ferry', 'Whitehall St-South Ferry']] }
+interface Lane { from: number; to: number; /** The real track, with its corners rounded. */ pts: XY[]; skips: XY[]; lines: [letter: string, colour: string][] }
+let lanes = new Map<string, Lane>() // by the same key as tracks, pointing the way the line heads south
+/** Everything drawn for one zoom level. Small zoom steps share one, so zooming rarely has to work it out again. */
+interface Drawn { scale: number; tracks: Map<string, Track>; paths: Map<string, Path2D> }
+const drawn = new Map<number, Drawn>()
+
+/** Which lines share each piece of track, and which stations it passes without stopping. */
+function findLanes() {
+  const used = new Map<string, Map<string, number>>(), longest = new Map<string, Trip>()
+  for (const t of trips) {
+    if (!t.stops.length) continue
+    const id = `${t.letter.replace(/^(\d|F)X$/, '$1')},${t.colour}` // a 6X is a 6 that skips more stops
+    if (t.stops.length > (longest.get(id)?.stops.length ?? 0)) longest.set(id, t)
+    for (let i = 1; i < t.stops.length; i++) {
+      const a = t.stops[i - 1].station, b = t.stops[i].station, k = a < b ? `${a},${b}` : `${b},${a}`
+      if (!used.has(k)) used.set(k, new Map())
+      used.get(k)!.set(id, (used.get(k)!.get(id) ?? 0) + 1)
+    }
+  }
+  // Stripes keep their order along a line only if every piece of it points the same way, so point them all south.
+  const order = new Map([...longest].map(([id, t]) => {
+    const list = t.stops.map(s => s.station)
+    return [id, stations[list[0]].y > stations[list.at(-1)!].y ? list.reverse() : list]
+  }))
+  const busiest = new Map<string, number>() // each line's trains on its busiest piece of track
+  for (const counts of used.values()) for (const [id, n] of counts) busiest.set(id, Math.max(n, busiest.get(id) ?? 0))
+  lanes = new Map()
+  for (const [k, t] of tracks) {
+    if (!t.colours.length) continue
+    const [a, b] = k.split(',').map(Number), counts = [...(used.get(k) ?? [])], most = Math.max(0, ...counts.map(c => c[1]))
+    // A line gets a stripe where it runs for much of the day, not only at night.
+    const ids = counts.filter(([, n]) => n >= most * 0.35).map(([id]) => id).sort()
+    const lines = ids.length ? ids.map(id => id.split(',') as [string, string]) : t.colours.map((c): [string, string] => ['', c])
+    const way = ids.map(id => order.get(id)!).find(o => o.includes(a) && o.includes(b))
+    const flip = way ? way.indexOf(a) > way.indexOf(b) : stations[a].y > stations[b].y
+    const pts = soften(flip ? [...t.pts].reverse() : t.pts)
+    const skips = stations.filter((s, i) => i !== a && i !== b && s.group !== stations[a].group && s.group !== stations[b].group &&
+      pts.some((p, j) => j > 0 && nearLine(s, pts[j - 1], p) < 400)).map((s): XY => [s.x, s.y])
+    // A few trains a day that run past stations their line serves would only add a second line beside it.
+    const odd = ids.length > 0 && counts.every(([id, n]) => n < busiest.get(id)! * 0.2)
+    if (odd && skips.some(([x, y]) => pts.some((p, j) => j > 0 && nearLine({ x, y }, pts[j - 1], p) < 60))) continue
+    lanes.set(k, { from: flip ? b : a, to: flip ? a : b, pts, skips, lines })
+  }
+  drawn.clear()
+}
+function nearLine(s: { x: number; y: number }, a: XY, b: XY): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((s.x - a[0]) * dx + (s.y - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+  return Math.hypot(a[0] + t * dx - s.x, a[1] + t * dy - s.y)
+}
+/** How wide one line's stripe is in pixels, with the thin gap beside it. */
+const stripe = (scale: number) => Math.min(5.5, 1.2 + scale * 30)
+const dotSize = (scale: number) => Math.max(1.6, Math.min(6.5, scale * 110)), ringSize = (scale: number) => Math.min(2.5, 0.8 + scale * 25)
+
+function measured(pts: XY[], colours: string[]): Track {
+  const dist = [0]
+  for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+  return { colours, pts, dist }
+}
+
+/** Bend the lines and lay out their stripes for about this zoom. */
+function drawing(): Drawn {
+  const level = Math.round(Math.log(scale) / Math.log(1.12)), ready = drawn.get(level)
+  if (ready) return ready
+  const at = 1.12 ** level, wide = stripe(at) / at, out: Drawn = { scale: at, tracks: new Map(), paths: new Map() }
+  for (const [k, { from, to, pts, skips, lines }] of lanes) {
+    const clear = Math.min(220, (dotSize(at) + ringSize(at) + lines.length * stripe(at) / 2 + Math.min(3, at * 40)) / at)
+    const way = steer(pts, skips, clear)
+    out.tracks.set(k, measured(from < to ? way : [...way].reverse(), []))
+    lines.forEach(([, colour], i) => {
+      if (!out.paths.has(colour)) out.paths.set(colour, new Path2D())
+      const path = out.paths.get(colour)!
+      beside(way, (i - (lines.length - 1) / 2) * wide).forEach((p, j) => (j ? path.lineTo(...p) : path.moveTo(...p)))
+    })
+  }
+  if (drawn.size > 40) drawn.clear()
+  drawn.set(level, out)
+  return out
+}
+/** The track between two stations as it's drawn. */
+const trackOf = (k: string): Track => drawing().tracks.get(k) ?? tracks.get(k)!
+
+/** Black connectors between stations joined by a free transfer. */
+function paintLinks(ctx: CanvasRenderingContext2D, visible: Place[], faded: (p: Place) => boolean) {
+  const sets: [Station[], boolean][] = visible.filter(p => p.parts.length > 1).map(p => [p.parts, faded(p)])
+  for (const names of ALSO_LINKED[city.id] ?? []) {
+    const parts = names.flatMap(n => stations.find(s => s.name === n) ?? [])
+    sets.push([parts, places.some(p => p.parts.includes(parts[0]) && faded(p))])
+  }
+  for (const [parts, dim] of sets) {
+    const spots = parts.map(s => toScreen(s.x, s.y)), links = joinUp(spots)
+    ctx.globalAlpha = dim ? 0.16 : 1
+    for (const [colour, w] of [['#fff', 7], ['#16181d', 3.5]] as const) {
+      ctx.strokeStyle = colour
+      ctx.lineWidth = w * Math.min(1, scale * 9)
+      ctx.beginPath()
+      for (const [a, b] of links) { ctx.moveTo(...spots[a]); ctx.lineTo(...spots[b]) }
+      ctx.stroke()
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
 // ---- drawing ----
 const toScreen = (x: number, y: number): XY => [(x - midX) * scale + width / 2, (y - midY) * scale + height / 2]
 
 function pointOn(from: number, to: number, along: number): { x: number; y: number; angle: number } {
-  const t = tracks.get(from < to ? `${from},${to}` : `${to},${from}`)!
+  const t = trackOf(from < to ? `${from},${to}` : `${to},${from}`)
   const total = t.dist[t.dist.length - 1]
   const d = (from < to ? along : 1 - along) * total
   let i = 1
@@ -465,10 +572,14 @@ function paintUnder(ctx: CanvasRenderingContext2D, bg: string, water: string, aw
     ctx.globalAlpha = 1
   }
   inMetres(() => {
-    ctx.lineWidth = Math.min(6, 1.5 + scale * 40) / scale
     const ride = focus()
-    ctx.globalAlpha = ride ? 0.16 : 0.7
-    for (const [colour, path] of linePaths) { ctx.strokeStyle = colour; ctx.stroke(path) }
+    ctx.globalAlpha = ride ? 0.16 : 1
+    // Each colour sits on a slightly wider pale line, so you can see which passes over which.
+    for (const [colour, path] of drawing().paths) for (const [paint, w] of [[bg, 1.24], [colour, 0.76]] as const) {
+      ctx.strokeStyle = paint
+      ctx.lineWidth = w * stripe(scale) / scale
+      if (paint !== bg || !ride) ctx.stroke(path)
+    }
     if (!ride) return
     // The whole route of this train, then the part you ride on top, thicker.
     const { stops, colour } = trips[ride.trip]
@@ -479,7 +590,7 @@ function paintUnder(ctx: CanvasRenderingContext2D, bg: string, water: string, aw
       ctx.beginPath()
       for (let i = from; i < to; i++) {
         const [a, b] = [stops[i].station, stops[i + 1].station]
-        tracks.get(a < b ? `${a},${b}` : `${b},${a}`)!.pts.forEach((q, k) => (k ? ctx.lineTo(...q) : ctx.moveTo(...q)))
+        trackOf(a < b ? `${a},${b}` : `${b},${a}`).pts.forEach((q, k) => (k ? ctx.lineTo(...q) : ctx.moveTo(...q)))
       }
       ctx.stroke()
     }
@@ -568,30 +679,24 @@ function drawTrains(bg: string) {
 
 function paintOver(ctx: CanvasRenderingContext2D, bg: string, ink: string, seen: Set<number>) {
   ctx.textBaseline = 'middle'
-  // Stations: a dark ring with a white middle, or yellow once collected. Joined stations share one outline.
-  const size = trainSize(), dot = Math.max(1.6, Math.min(6.5, scale * 110)), ring = Math.min(2.5, 0.8 + scale * 25)
+  // Stations: a dark ring with a white middle, or yellow once collected. Free transfers are joined by a black connector.
+  const size = trainSize(), dot = dotSize(scale), ring = ringSize(scale)
   const visible = places.filter(p => { const [x, y] = toScreen(p.x, p.y); return x > -60 && y > -60 && x < width + 60 && y < height + 60 })
   ctx.lineCap = ctx.lineJoin = 'round'
   const ride = focus()
   // The name each of its stops goes by. Joined stations can have several, such as Junius St and Livonia Av.
   const stopsAt = ride && new Map(trips[ride.trip].stops.slice(ride.from, ride.to + 1).map(({ station }) => [stations[station].group, stations[station].name]))
   const faded = (p: Place) => stopsAt !== null && !stopsAt.has(p.group)
+  paintLinks(ctx, visible, faded)
   // Faded stations go first, so they never cover one your train stops at.
   for (const p of [...visible].sort((a, b) => +faded(b) - +faded(a))) {
     ctx.globalAlpha = faded(p) ? 0.16 : 1
     const spots = p.parts.map(s => toScreen(s.x, s.y)), on = p.group === picked
     const outline = (r: number, colour: string) => {
-      ctx.strokeStyle = colour
-      ctx.lineWidth = r * 2
+      ctx.fillStyle = colour
       ctx.beginPath()
-      if (spots.length === 1) {
-        ctx.fillStyle = colour
-        ctx.arc(...spots[0], r, 0, 7)
-        ctx.fill()
-        return
-      }
-      spots.forEach((s, i) => (i ? ctx.lineTo(...s) : ctx.moveTo(...s)))
-      ctx.stroke()
+      for (const s of spots) { ctx.moveTo(...s); ctx.arc(...s, r, 0, 7) }
+      ctx.fill()
     }
     if (on) outline(dot + ring + 5, '#2b7de9')
     outline(dot + ring, '#16181d')
@@ -1055,6 +1160,8 @@ async function openDay(day: Day) {
   $<HTMLSelectElement>('pick').value = date
   open = new Set(trips.flatMap(t => t.stops.map(s => stations[s.station].credit)))
   setRules()
+
+  findLanes()
 
   // Which lines really stop at each place: at least 20 times over the two days, so an odd detour doesn't count.
   const calls = new Map<number, Map<string, number>>()
