@@ -85,6 +85,7 @@ button.row:hover { background: color-mix(in srgb, var(--ink) 7%, transparent) }
 #actions { display: flex; gap: 8px; position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px 16px; background: var(--card) }
 #actions:empty { display: none }
 #actions button { flex: 1; border: 0; background: var(--ink); color: var(--bg) }
+#actions button:disabled { background: var(--edge); color: var(--soft); cursor: default }
 footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px calc(16px + var(--right)) calc(12px + var(--bottom)) calc(16px + var(--left)); background: var(--bar); color: #fff }
 footer button { padding: 0 14px; min-width: 84px; border: 0; background: #ffd400; color: #16181d }
 footer > label { display: flex; align-items: center; gap: 8px }
