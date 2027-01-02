@@ -1,19 +1,22 @@
 // Prepares a city outside New York: downloads the latest recorded days and shrinks them into files the game can load.
 // Usage: npm run data:boston       the last 7 playable days
 //        npm run data:chicago -- 3 the last 3
-//        npm run data:dc           a test week that runs to the timetable, until we have recordings. Needs a free
-//                                  WMATA key in the WMATA_KEY environment variable. Never write the key in a file here.
+//        npm run data:dc           the days our own recorder saved on GitHub. Without any, it makes a test week that runs
+//                                  to the timetable. Needs a free WMATA key in the WMATA_KEY environment variable.
+//                                  Never write the key in a file here.
 //        npm run data:london       the days our own recorder saved on GitHub. Its map is kept in data/london/gtfs.
 // New York has its own script, prepare-days.ts, because its recordings come in a different shape.
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { gunzipSync } from 'node:zlib'
 import { parquetReadObjects } from 'hyparquet'
 import { compressors } from 'hyparquet-compressors'
 import { cleanTrip, type RawStop, type Stop } from '../src/clean.ts'
 import { addEnds, fillTrip, splitTrip, type Plan, type Seen } from '../src/timetable.ts'
 import { mapAround, type P } from './geo.ts'
 import { buildDay, download, recordings } from './london-days.ts'
+import { missing, serviceDay, type Recording } from './recorded.ts'
 import { addDays, buildTracks, csv, flatten, get, midnightOf as midnightAt, nightBefore, type Trip } from './shared.ts'
 
 interface City { zone: string; centre: [number, number]; map: string; fewest: number; routes: Record<string, [string, string]> }
@@ -89,7 +92,7 @@ async function prepare() {
     const all = [...found.values()], total = all.reduce((n, p) => n + p.trips, 0)
     return [route, all.filter(p => p.trips >= total * 0.03).map(p => p.plan)]
   }))
-  /** Trains that run to the timetable: Chicago's Yellow Line, which its recordings leave out, and for now all of Washington. */
+  /** Trains that run to the timetable: Chicago's Yellow Line, which its recordings leave out, and Washington's test week. */
   function timetabled(d: string, route: string): Trip[] {
     const day = d.replaceAll('-', ''), weekday = new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase()
     const running = new Set(optional('calendar.txt').filter(c => c[weekday] === '1' && c.start_date <= day && c.end_date >= day).map(c => c.service_id))
@@ -103,6 +106,7 @@ async function prepare() {
   type Row = Record<string, string | number | bigint | Date | null>
   async function recordedOn(d: string): Promise<Trip[] | null> {
     if (name === 'london') return londonOn(d)
+    if (name === 'dc') return washingtonOn(d)
     const file = `${cache}/${d}.parquet`
     const url = name === 'boston'
       ? `https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/${d}-subway-on-time-performance-v1.parquet`
@@ -140,6 +144,33 @@ async function prepare() {
     if (day) holes.set(d, day.holes)
     return day && inOrder(day.trips.map(([line, stops]): Trip => [line, flatten(stops)]))
   }
+  const washington = name === 'dc' ? washingtonRecordings() : []
+  function washingtonRecordings() {
+    const folder = `${cache}/days`
+    try { download(folder, 'dc') } catch (err) { if (process.env.CI) throw err; console.warn('Could not reach GitHub, so using the days already here') }
+    return readdirSync(folder).filter(f => f.endsWith('.json.gz')).sort().map(f => JSON.parse(gunzipSync(readFileSync(`${folder}/${f}`)).toString()) as Recording)
+  }
+  function washingtonOn(d: string): Trip[] | null {
+    const midnight = midnightOf(d), lost = missing(washington, midnight + 5 * 3600, midnight + 24 * 3600)
+    if (lost > 30 * 60) {
+      if (lost < 19 * 3600) console.warn(`${d} is missing ${Math.round(lost / 60)} minutes`)
+      return null
+    }
+    holes.set(d, washington.flatMap(r => r.holes).map(([a, b]): [number, number] => [a - midnight, b - midnight]))
+    const trips: Trip[] = []
+    for (const { line, stops } of washington.flatMap(r => r.trips)) {
+      if (serviceDay(stops[0][1]!, city.zone) !== d) continue
+      const raw = stops.flatMap(([platform, arrive, depart]): RawStop[] => {
+        const station = index.get(parentOf.get(platform) ?? '')
+        return station === undefined ? [] : [{ station, arrive: arrive && arrive - midnight, depart: depart && depart - midnight }]
+      })
+      if (raw.length < 2) continue
+      // A train can wait at the end of the line for a long time. Only show the last five minutes.
+      if (raw[0].arrive !== null && raw[0].depart !== null) raw[0].arrive = Math.max(raw[0].arrive, raw[0].depart - 300)
+      for (const part of splitTrip(cleanTrip(addEnds(raw, plans.get(line) ?? [])))) trips.push([line, flatten(part)])
+    }
+    return inOrder(trips)
+  }
   /** Trains keep their place in the list from one build to the next, because saved runs remember them by number. */
   function inOrder(trips: Trip[]): Trip[] {
     return trips.sort((a, b) => a[1][1] + a[1][2] - b[1][1] - b[1][2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1][0] - b[1][0]))
@@ -163,7 +194,9 @@ async function prepare() {
     return fillTrip(seen, plans.get(route)!).map(s => ({ station: s.station, arrive: s.time, depart: s.time + DWELL }))
   }
 
-  const timetableOnly = name === 'dc' // until its trains are recorded
+  // The website must only ever get real trains, so there's no test week there.
+  const timetableOnly = name === 'dc' && !washington.length && !process.env.CI
+  if (timetableOnly) console.warn('No recordings, so this is a test week that runs to the timetable')
   // Washington's timetable starts about now, so its test days are the coming ones.
   const newest = addDays(new Date().toLocaleDateString('en-CA', { timeZone: city.zone }), timetableOnly ? wanted + 1 : -1)
   const days = new Map<string, Trip[]>()
