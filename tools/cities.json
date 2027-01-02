@@ -53,7 +53,7 @@
     "centre": [51.53, -0.15],
     "box": [-0.64, 51.38, 0.28, 51.73],
     "map": "data/london/gtfs",
-    "fewest": 1500,
+    "fewest": 3000,
     "routes": {
       "bakerloo": ["Ba", "Bakerloo Line"],
       "central": ["Ce", "Central Line"],
