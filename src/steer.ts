@@ -1,8 +1,9 @@
-// The trial map's geometry: lines bend around stations they skip, and lines that share a track run side by side.
-// Everything is in metres. Real positions stay put; only the drawn line moves, and only near a station it skips.
+// How the map's lines are drawn: they bend around stations they skip, and lines that share a track run side by side.
+// Everything is in metres. Stations stay in their real places; only the drawn line moves, and only where it has to.
 export type XY = [number, number]
 
 const gap = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1])
+const ease = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k) }
 
 /** Add points so that no two are further apart than `step`. */
 export function densify(pts: XY[], step: number): XY[] {
@@ -17,13 +18,12 @@ export function densify(pts: XY[], step: number): XY[] {
 /** Round the corners off a track, after dropping the points that double back beside a station. */
 export function soften(pts: XY[]): XY[] {
   const ends = [pts[0], pts.at(-1)!]
-  const kept = pts.filter((p, i) => {
+  let line = pts.filter((p, i) => {
     if (i === 0 || i === pts.length - 1) return true
     const [a, b] = [pts[i - 1], pts[i + 1]], back = (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]) < 0
     return !(back && ends.some(e => gap(p, e) < 80))
   })
   // Cut each corner twice. The ends stay where they are.
-  let line = kept
   for (let round = 0; round < 2; round++) {
     line = line.flatMap((p, i): XY[] => {
       if (i === 0 || i === line.length - 1) return [p]
@@ -34,48 +34,62 @@ export function soften(pts: XY[]): XY[] {
   return line
 }
 
-/** Bend a line so it stays `clear` away from each station it skips. Its two ends don't move. */
+/** Bend a line so it stays `clear` away from each station it skips. It passes them all on the same side, and keeps
+ *  its distance between them, so an express runs beside the local instead of weaving. Its two ends don't move. */
 export function steer(pts: XY[], skipped: XY[], clear: number): XY[] {
-  const near = skipped.filter(s => densify(pts, clear / 4).some(p => gap(p, s) < clear))
-  if (!near.length) return pts
-  let line = densify(pts, clear / 6)
-  const [head, tail] = [line[0], line.at(-1)!]
-  // Push points out of each station's circle, then pull the line smooth. Repeating the two settles on a soft curve.
-  for (let round = 0; round < 60; round++) {
-    line = line.map((p, i) => i === 0 || i === line.length - 1 ? p : [
-      (line[i - 1][0] + 2 * p[0] + line[i + 1][0]) / 4, (line[i - 1][1] + 2 * p[1] + line[i + 1][1]) / 4] as XY)
-    for (const s of near) {
-      // The whole line goes round on the side it already passes, so points never split around the station.
-      let at = 0
-      line.forEach((p, i) => { if (gap(p, s) < gap(line[at], s)) at = i })
-      const a = line[Math.max(0, at - 1)], b = line[Math.min(line.length - 1, at + 1)], long = gap(a, b) || 1
-      const nx = -(b[1] - a[1]) / long, ny = (b[0] - a[0]) / long
-      const side = (line[at][0] - s[0]) * nx + (line[at][1] - s[1]) * ny < 0 ? -1 : 1
-      line = line.map((p, i) => {
-        const d = gap(p, s)
-        if (d >= clear || i === 0 || i === line.length - 1) return p
-        // Slide outwards until the point is on the circle.
-        const ox = p[0] - s[0], oy = p[1] - s[1], along = ox * nx * side + oy * ny * side
-        const out = -along + Math.sqrt(Math.max(0, along * along + clear * clear - d * d))
-        return [p[0] + nx * side * out, p[1] + ny * side * out]
-      })
+  if (!skipped.length) return pts
+  const far = [0]
+  for (let i = 1; i < pts.length; i++) far.push(far[i - 1] + gap(pts[i], pts[i - 1]))
+  const long = far.at(-1)!
+  // How far along the line each station is, and how far to its side. Sideways is measured the way `beside` does.
+  const near = skipped.map(s => {
+    let best = { d: Infinity, at: 0, off: 0 }
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1
+      const t = Math.max(0, Math.min(1, ((s[0] - a[0]) * dx + (s[1] - a[1]) * dy) / (l * l)))
+      const px = s[0] - a[0] - t * dx, py = s[1] - a[1] - t * dy, d = Math.hypot(px, py)
+      if (d < best.d) best = { d, at: far[i - 1] + t * l, off: d * (px * -dy + py * dx < 0 ? -1 : 1) }
     }
+    return best
+  })
+  const close = near.filter(s => s.d < clear).sort((a, b) => a.at - b.at)
+  if (!close.length) return pts
+  const ramp = Math.min(long / 2, clear * 3)
+  const line = densify(pts, Math.max(8, Math.min(clear / 3, long / 12)))
+  const along = [0]
+  for (let i = 1; i < line.length; i++) along.push(along[i - 1] + gap(line[i], line[i - 1]))
+  let best: XY[] = pts, least = Infinity
+  for (const side of [1, -1]) {
+    const marks = close.map(s => ({ at: s.at, off: s.off + side * clear }))
+    const shift = (d: number): number => {
+      const i = marks.findIndex(m => m.at >= d)
+      // The line leaves its real path as it pulls away from one end, and is back on it by the other.
+      const ends = Math.min(ease(d / Math.min(ramp, marks[0].at || 1)), ease((long - d) / Math.min(ramp, long - marks.at(-1)!.at || 1)))
+      if (i === 0) return marks[0].off * ends
+      if (i < 0) return marks.at(-1)!.off * ends
+      const [a, b] = [marks[i - 1], marks[i]]
+      return (a.off + (b.off - a.off) * ease((d - a.at) / (b.at - a.at || 1))) * ends
+    }
+    const moved = beside(line, along.map(shift))
+    // Keep the side that stays clearest of every station, and then the one that moves least.
+    const cost = skipped.reduce((n, s) => n + Math.max(0, clear - Math.min(...moved.map(p => gap(p, s)))), 0) * 20 +
+      marks.reduce((n, m) => n + Math.abs(m.off), 0) / marks.length + (side < 0 ? clear * 0.2 : 0)
+    if (cost < least) { least = cost; best = moved }
   }
-  line[0] = head
-  line[line.length - 1] = tail
-  return line
+  return best
 }
 
-/** The same line, moved sideways by `by`. Corners are mitred, so stripes stay an even width apart. */
-export function beside(pts: XY[], by: number): XY[] {
+/** The same line, moved sideways: by one distance, or by a different one at each point. Corners are mitred, so
+ *  stripes stay an even width apart. */
+export function beside(pts: XY[], by: number | number[]): XY[] {
   if (!by) return pts
-  const clean = pts.filter((p, i) => !i || gap(p, pts[i - 1]) > 0.01)
-  const normal = (a: XY, b: XY): XY => { const d = gap(a, b) || 1; return [-(b[1] - a[1]) / d, (b[0] - a[0]) / d] }
-  return clean.map((p, i) => {
-    const m = i ? normal(clean[i - 1], p) : null, n = i < clean.length - 1 ? normal(p, clean[i + 1]) : null
-    if (!m || !n) { const e = (m ?? n)!; return [p[0] + e[0] * by, p[1] + e[1] * by] }
+  const normal = (a: XY, b: XY): XY | null => { const d = gap(a, b); return d > 0.01 ? [-(b[1] - a[1]) / d, (b[0] - a[0]) / d] : null }
+  return pts.map((p, i): XY => {
+    const d = typeof by === 'number' ? by : by[i]
+    const m = i ? normal(pts[i - 1], p) : null, n = i < pts.length - 1 ? normal(p, pts[i + 1]) : null
+    if (!m || !n) { const e = m ?? n ?? [0, 0]; return [p[0] + e[0] * d, p[1] + e[1] * d] }
     const sx = m[0] + n[0], sy = m[1] + n[1], k = Math.min(2, 2 / Math.max(0.01, sx * sx + sy * sy))
-    return [p[0] + sx * k * by, p[1] + sy * k * by]
+    return [p[0] + sx * k * d, p[1] + sy * k * d]
   })
 }
 

@@ -10,6 +10,12 @@ test('a line keeps clear of a station it skips, and its ends stay put', () => {
     expect([line[0], line.at(-1)]).toEqual([[0, 0], [1000, 0]])
   }
 })
+test('an express stays on one side of the stations it skips', () => {
+  const skipped: XY[] = [[400, 10], [800, -10], [1200, 10], [1600, -10]]
+  const line = steer([[0, 0], [2000, 0]], skipped, 60), sides = line.filter(p => p[0] > 350 && p[0] < 1650).map(p => Math.sign(p[1]))
+  expect(new Set(sides).size).toBe(1)
+  for (const s of skipped) expect(far(line, s)).toBeGreaterThan(55)
+})
 test('a line with nothing to avoid is left alone', () => {
   const line: XY[] = [[0, 0], [1000, 0]]
   expect(steer(line, [[500, 300]], 60)).toBe(line)
