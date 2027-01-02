@@ -1,14 +1,14 @@
 // Looks back over a run: where did the time go? No drawing in here.
 import { DEFAULT_RULES, step, type Move, type Rules, type RunState, type World } from './run.ts'
 
-export interface Loss { kind: 'wait' | 'repeat' | 'walk'; seconds: number; /** Where it happened, and where it led. */ from: number; to: number; trip: number | null }
+export interface Loss { kind: 'wait' | 'repeat' | 'walk' | 'run'; seconds: number; /** Where it happened, and where it led. */ from: number; to: number; trip: number | null }
 export interface Recap {
   state: RunState
   /** Every second of the run is in exactly one of these four. */
   collecting: number
   repeats: number
   waiting: number
-  walking: number
+  walking: number // or running
   trains: number
   losses: Loss[]
 }
@@ -22,7 +22,7 @@ export function recap(world: World, moves: Move[], rules: Rules = DEFAULT_RULES)
     if (!was) continue
     if (m.kind === 'walk') {
       out.walking += state.time - was.time
-      losses.push({ kind: 'walk', seconds: state.time - was.time, from: was.station, to: m.to, trip: null })
+      losses.push({ kind: m.run ? 'run' : 'walk', seconds: state.time - was.time, from: was.station, to: m.to, trip: null })
     } else if (m.kind === 'finish') out.waiting += state.time - was.time
     else if (m.kind === 'ride') {
       const stops = world.trips[m.trip].stops, seen = new Set(was.visited)

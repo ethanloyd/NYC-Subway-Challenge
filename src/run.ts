@@ -18,7 +18,7 @@ export interface Departure { trip: number; stop: number; depart: number }
 export type Move =
   | { kind: 'start'; station: number; time: number }
   | { kind: 'ride'; trip: number; from: number; to: number } // from and to are positions in the trip's stop list
-  | { kind: 'walk'; to: number }
+  | { kind: 'walk'; to: number; /** True if you ran it. Left out of an ordinary walk, as in every run saved before running existed. */ run?: true }
   | { kind: 'finish' } // let the rest of a time limit run out
 
 /** What a challenge changes. */
@@ -40,6 +40,8 @@ export interface RunState {
   lastTrip: number | null
   /** True if you just walked here. Walking times already include reaching the platform. */
   walked: boolean
+  /** When you have your breath back and can run again. */
+  rested: number
   rules: Rules
 }
 
@@ -48,6 +50,22 @@ export const deadline = (state: RunState, boarding = Infinity): number =>
   state.rules.limit === null ? Infinity : (state.boarded ?? boarding) + state.rules.limit
 
 export const DEFAULT_CHANGE = 180
+
+// Running: a short walk at twice the speed, at most once an hour.
+const WALK_PACE = 1.3 // metres a second, as in tools/prepare-walks.py
+const PLATFORMS = 180 // the seconds in every walk for getting out of one station and into the next. Running doesn't shorten them.
+const RUN_BOOST = 2
+const RUN_FARTHEST = 800 // metres along the streets, about half a mile
+export const RUN_REST = 3600 // seconds from the end of one run to the start of the next
+
+/** This walk at a run, or null if it's too far to run. */
+export function atARun(walk: Walk): Walk | null {
+  const street = walk.seconds - PLATFORMS
+  return street * WALK_PACE > RUN_FARTHEST ? null : { ...walk, seconds: PLATFORMS + Math.round(street / RUN_BOOST) }
+}
+/** Everywhere you could run to from a station, quickest first. */
+export const runsFrom = (world: World, station: number): Walk[] =>
+  (world.walks.get(station) ?? []).map(atARun).filter(w => w !== null)
 
 export function buildDepartures(trips: World['trips'], stations: World['stations']): World['departures'] {
   const out: World['departures'] = new Map()
@@ -137,7 +155,7 @@ export function step(world: World, state: RunState | null, m: Move, rules: Rules
   if (m.kind === 'start') {
     if (state) throw new Error('A run can only start once')
     if (!world.stations[m.station]?.credit) throw new Error('A run must start at a station that counts')
-    return { station: m.station, time: m.time, boarded: null, visited: new Set(), lastTrip: null, walked: false, rules }
+    return { station: m.station, time: m.time, boarded: null, visited: new Set(), lastTrip: null, walked: false, rested: 0, rules }
   }
   if (!state) throw new Error('Pick a station to start from first')
   if (m.kind !== 'ride') {
@@ -148,11 +166,13 @@ export function step(world: World, state: RunState | null, m: Move, rules: Rules
       if (end === Infinity) throw new Error('This run has no time limit')
       return { ...state, time: end }
     }
-    const { station } = state, walk = world.walks.get(station)?.find(w => w.to === m.to)
-    if (!walk) throw new Error('That is too far to walk')
+    const onFoot = world.walks.get(state.station)?.find(w => w.to === m.to), walk = onFoot && m.run ? atARun(onFoot) : onFoot
+    if (!walk) throw new Error(`That is too far to ${m.run ? 'run' : 'walk'}`)
+    if (m.run && state.time < state.rested) throw new Error('You can only run once an hour')
     if (state.time + walk.seconds > end) return { ...state, time: end }
     // Walking to a station doesn't collect it. A train has to stop there with you on board.
-    return { ...state, station: m.to, time: state.time + walk.seconds, lastTrip: null, walked: true }
+    const time = state.time + walk.seconds
+    return { ...state, station: m.to, time, lastTrip: null, walked: true, rested: m.run ? time + RUN_REST : state.rested }
   }
   const stops = world.trips[m.trip]?.stops
   if (!stops || !stops[m.to] || m.from < 0 || m.to <= m.from) throw new Error('That ride does not exist')

@@ -8,7 +8,7 @@ import type { Stop } from './clean.ts'
 import { paintPicture } from './picture.ts'
 import { recap, type Loss } from './recap.ts'
 import { clockText, whereIs } from './replay.ts'
-import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign, deadline, DEFAULT_RULES, type Rules } from './run.ts'
+import { buildDepartures, catchable, lengthText, newStations, play, type Departure, type Move, timeToPlatform, type RunState, type Walk, type World, idleLines, lead, leadText, fitting, realign, deadline, runsFrom, DEFAULT_RULES, type Rules } from './run.ts'
 
 type XY = [number, number]
 interface Station { name: string; x: number; y: number; group: number; credit: number; borough?: string; routes?: string[] }
@@ -70,8 +70,8 @@ let time = city.start, playing = false, speed = 60, picked: number | null = null
 // The run: the list of moves so far, where they lead, the ride under way, and the train being considered.
 let moves: Move[] = [], run: RunState | null = null
 let riding: { trip: number; from: number; to: number } | null = null
-let walking: { to: number; start: number; end: number; path: number[]; dist: number[] } | null = null
-let choice: Departure | null = null, listed = 6, choosingWalk = false, only: string | null = null // show just this line's trains
+let walking: { to: number; start: number; end: number; path: number[]; dist: number[]; run: boolean } | null = null
+let choice: Departure | null = null, listed = 6, choosingWalk: 'walk' | 'run' | null = null, only: string | null = null // show just this line's trains
 let scale = 0.02, midX = 0, midY = 0 // pixels per metre, and the map point in the middle of the screen
 let width = 0, height = 0
 
@@ -261,7 +261,7 @@ const isOver = () => run !== null && run.boarded !== null && (challenge.limit ? 
 const nameOf = (station: number) => stations[station].name
 function lossText({ kind, from, to, trip }: Loss): string {
   if (kind === 'wait') return `Changing and waiting for the ${trips[trip!].name} at ${nameOf(from)}`
-  if (kind === 'walk') return `Walking from ${nameOf(from)} to ${nameOf(to)}`
+  if (kind === 'walk' || kind === 'run') return `${kind === 'run' ? 'Running' : 'Walking'} from ${nameOf(from)} to ${nameOf(to)}`
   return `The ${trips[trip!].name} from ${nameOf(from)} to ${nameOf(to)}, past stations you had`
 }
 
@@ -272,7 +272,7 @@ async function showRecap() {
   const { state } = past, spent = state.time - state.boarded!, count = state.visited.size
   const whole = !challenge.limit && count === total
   const headline = `${whole ? `All ${count}` : count} ${count === 1 ? 'station' : 'stations'} in ${lengthText(spent)}`
-  const parts: [string, number, string][] = [['New stations', past.collecting, '#ffd400'], ['Repeats', past.repeats, '#ff8a3c'], ['Waiting', past.waiting, '#8fb8ff'], ['Walking', past.walking, '#8bd48b']]
+  const parts: [string, number, string][] = [['New stations', past.collecting, '#ffd400'], ['Repeats', past.repeats, '#ff8a3c'], ['Waiting', past.waiting, '#8fb8ff'], [moves.some(m => m.kind === 'walk' && m.run) ? 'On foot' : 'Walking', past.walking, '#8bd48b']]
   const detail = `${past.trains} ${past.trains === 1 ? 'train' : 'trains'}, from ${nameOf(moves[0].kind === 'start' ? moves[0].station : 0)} to ${nameOf(state.station)}`
   $('recap-title').textContent = headline
   $('recap-detail').textContent = `${challenge.name}. ${detail}.`
@@ -399,7 +399,7 @@ function drawWalker() {
   ctx.stroke()
   ctx.setLineDash([])
   // A little person: a head and a body with a stride.
-  const swing = Math.sin(time / 12) * 5
+  const swing = Math.sin(time / (walking!.run ? 6 : 12)) * (walking!.run ? 8 : 5)
   for (const [colour, w] of [['#fff', 8], ['#16181d', 4]] as const) {
     ctx.strokeStyle = ctx.fillStyle = colour
     ctx.lineWidth = w
@@ -692,8 +692,7 @@ function moveTo(seconds: number) {
 /** Go to wherever the list of moves leads. */
 function settle() {
   run = play(world, moves, rules)
-  riding = walking = choice = null
-  choosingWalk = false
+  riding = walking = choice = choosingWalk = null
   only = null
   listed = 6
   if (run) {
@@ -731,12 +730,12 @@ function board(to: number) {
   setPlaying(true)
 }
 
-function walkTo({ to, seconds, path }: Walk) {
+function walkTo({ to, seconds, path }: Walk, run: boolean) {
   const dist = [0]
   for (let i = 2; i < path.length; i += 2) dist.push(dist[dist.length - 1] + Math.hypot(path[i] - path[i - 2], path[i + 1] - path[i - 1]))
-  walking = { to, start: time, end: time + seconds, path, dist }
-  choosingWalk = false
-  moves.push({ kind: 'walk', to })
+  walking = { to, start: time, end: time + seconds, path, dist, run }
+  choosingWalk = null
+  moves.push({ kind: 'walk', to, ...(run && { run }) })
   save()
   setPlaying(true)
 }
@@ -788,7 +787,7 @@ function showBoard() {
   const panel = $('board')
   panel.hidden = picked === null && !riding && !walking
   if (panel.hidden) return
-  let title = '', note = '', rows: HTMLElement[] = [], buttons: [string, () => void][] = []
+  let title = '', note = '', rows: HTMLElement[] = [], buttons: [string, (() => void) | null][] = [] // a button with nothing to do is greyed out
   const here = run && stations[run.station].group
 
   if (riding && run) {
@@ -798,20 +797,22 @@ function showBoard() {
     note = time < first.depart ? `It leaves at ${clockText(first.depart)}.` : `Next stop ${stations[next.station].name}. Getting off at ${stations[exit.station].name}, ${clockText(exit.arrive)}.`
     buttons = [['Skip ahead', () => settle()]]
   } else if (walking) {
-    title = `Walking to ${stations[walking.to].name}`
+    title = `${walking.run ? 'Running' : 'Walking'} to ${stations[walking.to].name}`
     note = `You reach the platform at ${clockText(walking.end)}.`
     buttons = [['Skip ahead', () => settle()]]
   } else if (run && picked === here && choosingWalk) {
-    const from = run.station, all = world.walks.get(from) ?? []
-    title = 'Walk to which station?'
-    note = 'Times follow real streets and include getting in and out. A walk doesn\'t collect a station.'
+    const from = run.station, running = choosingWalk === 'run', all = running ? runsFrom(world, from) : world.walks.get(from) ?? []
+    title = `${running ? 'Run' : 'Walk'} to which station?`
+    note = running ? 'Twice as fast as walking, up to half a mile. Then you need an hour to rest before you can run again. A run doesn\'t collect a station.'
+      : 'Times follow real streets and include getting in and out. A walk doesn\'t collect a station.'
     rows = all.slice(0, listed).map(w => {
       const p = places.find(p => p.group === stations[w.to].group)!
       const left = new Set(p.parts.filter(s => s.credit && !run!.visited.has(s.credit) && (rules.goal?.has(s.credit) ?? true)).map(s => s.credit)).size
       const mark = make('b', left ? 'New' : '', left ? 'gain' : 'none')
-      return row([mark, label(stations[w.to].name, p.lines.map(l => l[0]).join(' ')), make('time', lengthText(w.seconds))], () => walkTo(w))
+      const lines = p.lines.map(l => l[0]).join(' '), saved = running ? world.walks.get(from)!.find(o => o.to === w.to)!.seconds - w.seconds : 0
+      return row([mark, label(stations[w.to].name, running ? `${lines}, saves ${saved < 60 ? 'under 1m' : lengthText(saved)}` : lines), make('time', lengthText(w.seconds))], () => walkTo(w, running))
     })
-    buttons = [['Back to trains', () => { choosingWalk = false; listed = 6; showBoard() }]]
+    buttons = [['Back to trains', () => { choosingWalk = null; listed = 6; showBoard() }]]
     if (all.length > listed) buttons.push(['Farther', () => { listed += 6; showBoard() }])
   } else if (run && picked === here && choice) {
     const d = choice, t = trips[d.trip]
@@ -842,7 +843,9 @@ function showBoard() {
     if (done) buttons = [['See your recap', showRecap]]
     if (!done && challenge.limit && !trains.length && only === null) buttons.push(['Finish', () => { moves.push({ kind: 'finish' }); settle() }])
     if (!done && run.boarded !== null && world.walks.get(run.station)?.length) {
-      buttons.push(['Walk', () => { choosingWalk = true; listed = 6; showBoard(); panel.scrollTop = 0 }])
+      const pick = (how: 'walk' | 'run') => () => { choosingWalk = how; listed = 6; showBoard(); panel.scrollTop = 0 }
+      buttons.push(['Walk', pick('walk')])
+      if (runsFrom(world, run.station).length) buttons.push(run.time < run.rested ? [`Run at ${clockText(run.rested)}`, null] : ['Run', pick('run')])
     }
   } else {
     title = groupName(picked!)
@@ -882,6 +885,7 @@ function showBoard() {
     const b = actions.children[i] as HTMLButtonElement
     if (b.textContent !== text) b.textContent = text
     b.onclick = act
+    b.disabled = !act
   })
   $('close').hidden = run !== null
 }
@@ -970,8 +974,7 @@ function tap(x: number, y: number) {
   }
   if (hit === null && run) return
   picked = hit
-  choice = null
-  choosingWalk = false
+  choice = choosingWalk = null
   if (hit === null) return showBoard()
   setPlaying(false)
   keepInView(stations.find(s => s.group === hit)!)
