@@ -28,6 +28,14 @@ class Rebuild(unittest.TestCase):
             [snap(0, ("central", "7", "A", 60), ("metropolitan", "000", "A", 10))])
         self.assertEqual((dict(trains), counts["no number"]), ({}, 1))
 
+    def test_a_train_stuck_near_chesham_has_arrived_once(self):
+        end = "940GZZLUCSM"   # its prediction stays four minutes ahead until the train leaves
+        trains, _, _ = rebuild.arrivals(
+            [snap(60 * i, ("metropolitan", "424", end, max(600, 60 * i + 240))) for i in range(30)]
+            + [snap(1800 + 60 * i) for i in range(20)]
+            + [snap(3600, ("metropolitan", "424", end, 3700)), snap(3660)])
+        self.assertEqual(trains["sub-surface", "424"], [(600, end), (3700, end)])
+
     def test_second_visit_is_kept_apart(self):
         trains, _, _ = rebuild.arrivals([
             snap(0, ("circle", "9", "A", 30)), snap(60, ("district", "9", "A", 3600)),

@@ -17,6 +17,8 @@ SHARED = {"circle", "district", "hammersmith-city", "metropolitan"}
 CLOSE = 130        # a last prediction this near its time counts as an arrival (two snapshots)
 NEW_VISIT = 420    # a prediction that leaps this much later is the train's next visit
 AWAY = 200         # so is one that comes back after this long
+STUCK = {"940GZZLUCSM": 300}  # Chesham's trains never show as arrived: they stay four minutes away until they
+                              # leave. So take the first prediction less than this many seconds ahead.
 REST = 1200        # a train unseen this long starts a new trip
 HOLE = 180         # snapshots further apart than this are a hole in the recording
 
@@ -67,12 +69,22 @@ def arrivals(snaps):
             key = (group(line), train, station)
             soonest[key] = min(due, soonest.get(key, due))
         for key, due in soonest.items():
+            if key[2] in STUCK:
+                seen, arrived = waiting.get(key, (0, False))
+                arrived = arrived and now - seen <= AWAY
+                if not arrived and due - now < STUCK[key[2]]:
+                    trains[key[:2]].append((due, key[2]))
+                    arrived = True
+                waiting[key] = (now, arrived)
+                continue
             if key in waiting:
                 seen, before = waiting[key]
                 if due - before > NEW_VISIT or now - seen > AWAY:
                     finish(key, seen, before)
             waiting[key] = (now, due)
     for key, (seen, due) in waiting.items():
+        if key[2] in STUCK:
+            continue
         if times and due <= times[-1]:   # anything later had not happened yet
             finish(key, seen, due)
     return trains, times, counts

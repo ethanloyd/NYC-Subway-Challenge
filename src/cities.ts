@@ -70,6 +70,24 @@ const DC = [
   run(2025, 'Michael Rivera', time(7, 38, 32)),
   run(2023, 'Zach Lincoln', time(7, 40, 5)),
 ]
+// From https://en.wikipedia.org/wiki/Tube_Challenge, checked on January 2, 2027. The Tube has changed over the years,
+// so each run covered a different number of stations.
+const LONDON_PAST: PastRecord[] = [
+  { ...run(1960, 'George Hurst and Jane Barwick', time(18, 35)), stations: 264 },
+  { ...run(1964, 'A. Mortimer, J. P. Herting, D. Corke and G. Elliot', time(14, 17)), stations: 272 },
+  { ...run(1967, 'Leslie Burwood', time(14, 33)), stations: 277 },
+  { ...run(1969, 'Anthony Durkin and Peter Griffiths', time(16, 5)), stations: 277 },
+  { ...run(1981, 'Colm Mulvany', time(17, 37)), stations: 277 },
+  { ...run(1986, 'Robert Robinson and team', time(18, 41, 41)), stations: 272 },
+  { ...run(1994, 'Robert Robinson and Tom McLaughlin', time(18, 18, 9)), stations: 270 },
+  { ...run(2000, 'Robert Robinson and team', time(19, 57, 47)), stations: 272 },
+  { ...run(2006, 'Håkan Wolgé and Lars Andersson', time(18, 25, 3)), stations: 275 },
+  { ...run(2013, 'Geoff Marshall and Anthony Smith', time(16, 20, 27)), stations: 270 },
+  { ...run(2015, 'Steve Wilson and Andi James', time(15, 45, 38)), stations: 270 },
+  { ...run(2023, 'Arthur Phillips and team', time(18, 8, 13)), stations: 272 },
+  { ...run(2024, 'Robin Otter and Thomas Sheat', time(17, 46, 48)), stations: 272 },
+]
+const LONDON = ladderOf(LONDON_PAST, 272)
 const TRANSIT_RUNS = 'Some of the fastest runs on <a href="https://www.transitruns.org">TransitRuns</a>, as of December 2026. Stations have opened and closed over the years, so older times aren\'t an exact match. This isn\'t an official ranking.'
 const STREETS = 'Streets and water © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, via Overture Maps.'
 
@@ -111,5 +129,19 @@ export const CITIES: City[] = [
     // Take this out once the trains are recorded ones.
     note: 'Washington\'s trains aren\'t recorded yet, so they all run exactly to the timetable.',
     credit: 'Trains: WMATA. Streets © OpenStreetMap contributors. Not affiliated with WMATA.',
+  },
+  {
+    id: 'london', name: 'London', folder: 'london/', whole: 'Ride the whole Tube', first: 'Brixton', start: 5 * 3600,
+    challenges: [...timed,
+      line('bakerloo', 'Bakerloo', ['bakerloo']), line('central', 'Central', ['central']), line('circle', 'Circle', ['circle']),
+      line('district', 'District', ['district']), line('hammersmith-city', 'Hammersmith & City', ['hammersmith-city']),
+      line('jubilee', 'Jubilee', ['jubilee']), line('metropolitan', 'Metropolitan', ['metropolitan']), line('northern', 'Northern', ['northern']),
+      line('piccadilly', 'Piccadilly', ['piccadilly']), line('victoria', 'Victoria', ['victoria'])],
+    // Some older runs were faster, over a different set of stations. They're named below the leaderboard, not ranked.
+    record: time(17, 46, 48), ladder: LONDON.filter(r => r.scaled >= time(17, 46, 48)),
+    aboutRecords: 'The record to beat is from 2024, on today\'s 272 stations. Other times are scaled: real time × 272 ÷ stations. Five older runs, from 1964, 1967, 1969, 2013 and 2015, were faster, but the Tube had different stations then, so they aren\'t ranked. History from <a href="https://en.wikipedia.org/wiki/Tube_Challenge">Wikipedia</a>. This isn\'t an official ranking.',
+    aboutData: `Powered by TfL Open Data. Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019. We save TfL's live arrivals once a minute and rebuild the trains from them. ${STREETS} Tracks © OpenStreetMap contributors. A replay, not live. Not affiliated with TfL.`,
+    note: 'London\'s times are within about a minute. We work out when trains leave, because TfL only says when they arrive.',
+    credit: 'Powered by TfL Open Data. Streets © OpenStreetMap contributors. Not affiliated with TfL.',
   },
 ]

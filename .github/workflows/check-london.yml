@@ -1,0 +1,26 @@
+# When London's code changes, try it on the days we've really recorded. It only reads, and publishes nothing.
+name: Check London
+
+on:
+  pull_request:
+    paths: ['src/london.ts', 'tools/london-days.ts', 'tools/check-london.ts', 'tools/rebuild_london.py', 'data/london/gtfs/**', '.github/workflows/check-london.yml']
+
+permissions:
+  contents: read
+  actions: read # to download the recordings
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node tools/check-london.ts
+        env:
+          GH_TOKEN: ${{ github.token }}

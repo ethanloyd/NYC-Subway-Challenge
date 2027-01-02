@@ -1,0 +1,4 @@
+from_stop_id,to_stop_id,transfer_type,min_transfer_time,from_trip_id
+940GZZLUBNK-p,940GZZLUMMT-p,0,,
+940GZZLUPAC-p,940GZZLUPAH-p,0,,
+940GZZLUHSC-p,940GZZLUHSD-p,0,,

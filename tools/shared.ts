@@ -13,7 +13,7 @@ export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00
 export const get = (url: string, file: string, header?: string) => execFileSync('curl', ['-fsSL', '--retry', '3', ...(header ? ['-H', '@-'] : []), '-o', file, url], { input: header ?? '', stdio: ['pipe', 'ignore', 'ignore'] })
 
 /** The Unix time of midnight at the start of a date. */
-export const midnightOf = (d: string, zone: string) => [4, 5, 6].map(h => Date.parse(`${d}T0${h}:00:00Z`)).find(t =>
+export const midnightOf = (d: string, zone: string) => [-1, 0, 4, 5, 6].map(h => Date.parse(`${d}T00:00:00Z`) + h * 3600_000).find(t =>
   new Date(t).toLocaleTimeString('en-GB', { timeZone: zone }) === '00:00:00')! / 1000
 
 export function csv(path: string): Record<string, string>[] {
